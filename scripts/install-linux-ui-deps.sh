@@ -20,7 +20,7 @@ sudo apt-get install -y \
   ffmpeg \
   curl unzip
 
-WGPU_VER="v29.0.1.0"
+WGPU_VER="v29.0.1.1"
 WGPU_URL="https://github.com/gfx-rs/wgpu-native/releases/download/${WGPU_VER}/wgpu-linux-x86_64-release.zip"
 if [ ! -f /usr/local/lib/libwgpu_native.so ] || [ ! -f /usr/local/include/webgpu/wgpu.h ]; then
   echo "==> Downloading wgpu-native ${WGPU_VER} into /usr/local..."
