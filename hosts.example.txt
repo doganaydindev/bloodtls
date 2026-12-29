@@ -1,0 +1,5 @@
+# Sample targets for bloodtls
+example.com
+github.com
+cloudflare.com
+expired.badssl.com
