@@ -2,48 +2,55 @@
 
 Fast parallel **TLS & HTTP security posture scanner** with a **native desktop UI**, written in the [Blood](https://blood-lang.org) programming language (`v0.0.26`).
 
-`bloodtls` inspects TLS 1.3 handshakes (with a raw RFC 5246 TLS 1.2 ClientHello fallback for legacy servers), audits HTTP security headers, computes a documented **A+ through F** posture grade, and emits **terminal table**, **JSON**, or **SARIF 2.1.0** (GitHub Code Scanning ready) output.
+- **827 KB** stripped CLI binary · **0.77 ms** cold startup · **4.3 MB** peak RSS scanning 4 hosts concurrently
+- **1.99 MB** native desktop GUI (`pkg/ui` + `wgpu-native`, zero Electron / Chromium / WebView)
+- **True concurrent scanning**: bounded worker pool with shared per-host DNS and parallel TLS + HTTP probes
+- **TLS 1.3 + honest TLS 1.2 fallback**: raw RFC 5246 `ClientHello` probe & `ServerHello` parser for legacy servers
+- **Actionable grading & CI output**: documented **A+ through F** posture score, remediation tips, **table** (with `--timings`), **JSON**, and **SARIF 2.1.0** (GitHub Code Scanning ready)
+
+![bloodtls Desktop UI](docs/ui-final.png)
 
 ---
 
-## Highlights
+## Quick Install
 
-- **Parallel scanning** via Blood's `std.tasks.par_map` with configurable concurrency (`-c`) and per-host timeout (`-t`).
-- **TLS 1.3 inspection** (cipher suite, key-exchange group, ALPN, certificate chain length, leaf certificate days-to-expiry).
-- **Honest TLS 1.2-only detection** via a minimal raw TLS 1.2 `ClientHello` probe & `ServerHello` parser — reports negotiated protocol and IANA cipher suite instead of failing opaquely with alert 40.
-- **HTTP security header audit** checking `Strict-Transport-Security` (including `max-age` parsing), `Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Permissions-Policy`, with actionable fix tips.
-- **Multiple output formats**: ANSI-colored table, structured JSON, and **SARIF 2.1.0**.
-- **Native Desktop UI (`gui/`)**: built directly on Blood's retained-mode `pkg/ui` + `ui.app` (Wayland/X11 + `wgpu-native` Vulkan + HarfBuzz/FreeType) — dark security-tool interface with host input, live scan progress bar, color-coded grade badges, and per-host remediation inspector.
+### Linux & macOS
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/doganaydindev/bloodtls/main/install.sh | sh
+```
+
+Installs `bloodtls` and `bloodtls-gui` to `~/.local/bin`, verifies the SHA-256 checksum against `checksums.txt`, and registers the app icon & launcher (Linux desktop menu / macOS `~/Applications/bloodtls.app`).
+
+Uninstall:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/doganaydindev/bloodtls/main/install.sh | sh -s -- --uninstall
+```
+
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/doganaydindev/bloodtls/main/install.ps1 | iex
+```
+
+Uninstall:
+
+```powershell
+$env:BLOODTLS_UNINSTALL="1"; irm https://raw.githubusercontent.com/doganaydindev/bloodtls/main/install.ps1 | iex
+```
 
 ---
 
-## Requirements & Installation
+## Platform Support
 
-### 1. Install Blood `0.0.26` (pinned in `workspace.blood`)
+| Platform | CLI (`bloodtls`) | Desktop UI (`bloodtls-gui`) | Status |
+| --- | --- | --- | --- |
+| **Linux x86_64** (Wayland / X11 + Vulkan) | Yes | Yes (icons + `.desktop`) | **Verified locally** (Ubuntu 26.10) |
+| **macOS aarch64** (Apple Silicon, Metal + Cocoa) | Yes | Yes (`bloodtls.app` + `.icns`) | **CI-built** (`release.yml`, not locally tested) |
+| **Windows x86_64** (Direct3D 12 + Win32) | Yes | Yes (Start Menu + `.ico`) | **CI-built** (`release.yml`, best-effort; not locally tested) |
 
-```bash
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
-export PATH="$HOME/.blood/bin:$PATH"
-```
-
-You also need **Clang >= 16** on your `PATH`.
-
-### 2. Build the CLI
-
-```bash
-blood pkg lock
-blood build bloodtls.main --release -o bloodtls
-```
-
-### 3. Build & Run the Native Desktop UI (`bloodtls-gui`)
-
-On Linux, Blood's `pkg/ui` compiles its native Wayland/X11 + Vulkan (`wgpu-native` v29) host via system `clang`. Install the system dependencies once with the included helper script:
-
-```bash
-./scripts/install-linux-ui-deps.sh
-blood build bloodtls_gui.main --release -o bloodtls-gui
-./bloodtls-gui
-```
+Blood `0.0.26`'s `pkg/ui` includes native backends for Linux (Wayland/wgpu-native), macOS (Metal/Cocoa), and Windows (Direct3D 12/Win32). Release archives and `checksums.txt` are built automatically on `v*` tags via `.github/workflows/release.yml`.
 
 ---
 
@@ -51,113 +58,123 @@ blood build bloodtls_gui.main --release -o bloodtls-gui
 
 ```bash
 # Scan one or more hosts (colored table output)
-./bloodtls example.com github.com cloudflare.com expired.badssl.com
+bloodtls example.com github.com cloudflare.com expired.badssl.com
+
+# Show per-phase DNS / TCP / TLS 1.3 / TLS 1.2 / HTTP timings per host
+bloodtls --timings example.com github.com cloudflare.com expired.badssl.com
 
 # Read targets from a file with custom concurrency and timeout
-./bloodtls -f hosts.example.txt -c 16 -t 5
+bloodtls -f hosts.example.txt -c 16 -t 5
 
 # Structured JSON output
-./bloodtls --json example.com github.com
+bloodtls --json example.com github.com
 
 # SARIF 2.1.0 output (ready for GitHub Code Scanning)
-./bloodtls --sarif -f hosts.example.txt > bloodtls.sarif
+bloodtls --sarif -f hosts.example.txt > bloodtls.sarif
 ```
 
-### Sample Output
+### Sample Output (`--timings`)
 
 ```text
 GRADE  HOST                        TLS            CERT    HTTP          MISSING HEADERS
 -----  --------------------------  -------------  ------  ------------  -------------------------------
-[C ]   example.com                 TLS 1.3        55d     200 (167ms)   HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy
+[C ]   example.com                 TLS 1.3        55d     200 (168ms)   HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy
        cipher=CipherSuite.Aes128GcmSha256 group=Group.X25519 alpn=h2 chain=3 score=60/100
-[A+]   github.com                  TLS 1.3        88d     200 (595ms)   Permissions-Policy
+       timings: dns=1ms tcp=73ms tls13=76ms tls12=0ms http=168ms total=168ms
+[A+]   github.com                  TLS 1.3        88d     200 (163ms)   Permissions-Policy
        cipher=CipherSuite.Aes128GcmSha256 group=Group.X25519 alpn=h2 chain=3 score=98/100
-[B ]   cloudflare.com              TLS 1.3        34d     301 (50ms)    CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy
+       timings: dns=14ms tcp=72ms tls13=73ms tls12=0ms http=163ms total=178ms
+[B ]   cloudflare.com              TLS 1.3        34d     301 (46ms)    CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy
        cipher=CipherSuite.Aes128GcmSha256 group=Group.X25519 alpn=h2 chain=2 score=75/100
+       timings: dns=14ms tcp=14ms tls13=14ms tls12=0ms http=46ms total=60ms
 [C ]   expired.badssl.com          TLS 1.2 only   -       ERR           TLS 1.3 not supported (server negotiated TLS 1.2; cert verification skipped)
        cipher=TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 (TLS 1.3 not supported) score=65/100
-[F ]   nonexistent.invalid         FAILED         -       ERR           DNS resolution failed
-       error=DNS resolution failed score=0/100
+       timings: dns=14ms tcp=163ms tls13=290ms tls12=490ms http=980ms total=994ms
 
-Scanned 5 host(s) in 1039 ms
+Scanned 4 host(s) in 995 ms
 ```
 
 ---
 
-## Grading Rules
+## Performance & Resource Footprint
 
-Every host starts at **100 points**. Deductions and hard caps map to a final grade:
+Measured on Ubuntu 26.10 x86_64 (median of 3 runs):
 
-| Grade | Score Range |
-| :--- | :--- |
-| **A+** | 95 – 100 |
-| **A** | 85 – 94 |
-| **B** | 75 – 84 |
-| **C** | 60 – 74 |
-| **D** | 45 – 59 |
-| **F** | < 45, or TLS probe failed, or expired certificate, or TLS < 1.2 |
+### Scan Speed
 
-| Rule ID | Condition | Penalty | Severity |
-| :--- | :--- | :---: | :--- |
-| `BTLS001` | TLS 1.2 only (no TLS 1.3) | -20 | warning |
-| `BTLS001` | Deprecated TLS (< 1.2) | -50 (caps at **F**) | error |
-| `BTLS002` | TLS handshake / DNS / TCP failure | Score 0 (**F**) | error |
-| `BTLS003` | Leaf certificate expired (`<= 0d`) | -60 (caps at **F**) | error |
-| `BTLS004` | Leaf certificate expires in `< 14d` | -25 | error |
-| `BTLS005` | Leaf certificate expires in `< 30d` | -10 | warning |
-| `BTLS006` | HTTPS GET failed | -15 | warning |
-| `BTLS101` | Missing `Strict-Transport-Security` (HSTS) | -15 | warning |
-| `BTLS102` | HSTS `max-age < 15552000` (180 days) | -5 | note |
-| `BTLS103` | Missing `Content-Security-Policy` (CSP) | -10 | warning |
-| `BTLS104` | Missing `X-Content-Type-Options` | -5 | warning |
-| `BTLS105` | Missing `X-Frame-Options` | -5 | warning |
-| `BTLS106` | Missing `Referrer-Policy` | -3 | note |
-| `BTLS107` | Missing `Permissions-Policy` | -2 | note |
+| Workload | Median Wall Time | Notes |
+| --- | --- | --- |
+| 3 TLS 1.3 hosts (`example.com`, `github.com`, `cloudflare.com`) | **178 ms** | Bounded worker pool; single DNS lookup + concurrent TLS & HTTP probes per host |
+| 4 demo hosts (adding `expired.badssl.com`, TLS 1.2 fallback) | **995 ms** (745–995 ms typical) | Matches slowest single host (`expired.badssl.com` at 994 ms) with 0–1 ms pool overhead |
+| Single host (`cloudflare.com`) | **46–49 ms** | Stops reading HTTP immediately after response headers (`\\r\\n\\r\\n`) |
+
+> **Honest benchmark note vs. other tools:** On the 4-host set, `bloodtls` runs in the same ~1 s class as `tlsx` (~0.92 s, TLS handshake only) while also fetching and auditing HTTP security headers. `testssl.sh` performs dozens of deep cipher/vulnerability checks and takes >60 s on a single host; `bloodtls` intentionally targets fast posture triage and CI gating rather than exhaustive vulnerability enumeration.
+
+### Binary Size & Memory (Before vs. After)
+
+Dropping unused `pkg/http` and `tls.io` dependencies and compiling with `--release --opt z --lto full` + `strip --strip-all`:
+
+| Metric | Default `--release` | Optimized (`--opt z --lto full` + strip) | Change |
+| --- | --- | --- | --- |
+| **CLI binary (`bloodtls`)** | 1.92 MB (1,924,272 B) | **827 KB** (846,232 B) | **-56.0%** |
+| **GUI binary (`bloodtls-gui`)** | 3.14 MB (3,139,288 B) | **1.99 MB** (2,086,616 B) | **-33.5%** |
+| **CLI cold startup (`--version`)** | — | **0.77 ms** (median of 3) | — |
+| **CLI idle RSS (`--version`)** | 2.5 MB | **2.3 MB** (2,316 KB) | -7.4% |
+| **CLI peak RSS (4-host scan)** | 4.1 MB | **4.3 MB** (4,372 KB) | — |
+| **GUI idle RSS (Wayland + Vulkan)** | — | **119.6 MB** (119,592 KB, 7 threads) | Includes `wgpu-native` GPU surface |
 
 ---
 
-## Benchmarks
+## Grading Rules (A+ to F)
 
-Measured on **Ubuntu 26.10** (Intel TigerLake, live public internet, 3 consecutive runs):
+Starting from **100**:
 
-### 4 Hosts (`example.com`, `github.com`, `cloudflare.com`, `expired.badssl.com`)
-
-| Tool | Scope | Run 1 | Run 2 | Run 3 | Median |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **bloodtls** (Blood 0.0.26, `--release`) | TLS 1.3 + raw TLS 1.2 fallback + HTTPS GET header audit + grading | 1,243 ms | 1,070 ms | 1,001 ms | **1,070 ms** |
-| **tlsx** (Go, `-tls-version -cipher -expired -c 8`) | TLS handshake only (no HTTP header audit) | 973 ms | 915 ms | 907 ms | **915 ms** |
-
-### Single Host (`example.com`)
-
-| Tool | Scope | Time |
-| :--- | :--- | :---: |
-| **bloodtls** | TLS 1.3 handshake + HTTPS GET security-header audit | **339 ms** |
-| **testssl.sh** (`--fast --quiet`) | Exhaustive protocol, cipher, and vulnerability suite | > 60,000 ms (60s timeout) |
-
-> **Honest note on scope:** `tlsx` only performs TLS handshakes (no HTTP GET), while `testssl.sh` performs dozens of deep protocol/cipher/vulnerability probes. `bloodtls` targets fast CI/CD and day-to-day posture checks combining TLS 1.3 + HTTP header hygiene.
+- **TLS Protocol:** TLS 1.3 (+0), TLS 1.2 only (-20), Legacy TLS < 1.2 (-45, capped at F), TLS Failed (-100, F).
+- **Certificate Expiry:** Expired (F), < 14 days (-20), < 30 days (-10).
+- **HTTP Security Headers:**
+  - `Strict-Transport-Security` (HSTS): -15 if missing, -5 if `max-age < 15552000` (180 days)
+  - `Content-Security-Policy` (CSP): -10
+  - `X-Content-Type-Options`: -5
+  - `X-Frame-Options`: -5
+  - `Referrer-Policy`: -3
+  - `Permissions-Policy`: -2
+  - HTTPS fetch failure: -15 (unless already F)
+- **Grade bands:** `A+` (>= 95), `A` (>= 88), `B` (>= 75), `C` (>= 60), `D` (>= 45), `F` (< 45 or hard fail).
 
 ---
 
-## Testing
+## Building from Source
+
+Requires **Blood `0.0.26`** (pinned in `workspace.blood`) and **Clang >= 16**.
 
 ```bash
+# Install Blood 0.0.26
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+export PATH="$HOME/.blood/bin:$PATH"
+
+# Run tests
 blood test
-blood check
+
+# Build size-optimized CLI
+blood build bloodtls.main --release --opt z --lto full -o bloodtls
+strip --strip-all bloodtls
 ```
 
-Includes unit tests and property-style sweeps covering URL/host normalization, HSTS `max-age` parsing, raw TLS 1.2 `ClientHello` framing & `ServerHello`/alert decoding, grading monotonicity & bounds, and JSON/SARIF 2.1.0 output generation.
+### Native Desktop UI (`bloodtls-gui`)
 
----
-
-## Limitations
-
-- **Pre-alpha language & toolchain:** Blood is currently at `v0.0.26` and evolves rapidly; this repository pins `toolchain: "0.0.26"` in `workspace.blood`.
-- **Unaudited TLS implementation:** Blood's standard `tls` package is explicitly marked unaudited by the Blood authors. Do not rely on `bloodtls` as a sole compliance or cryptographic verification authority.
-- **TLS 1.2-only servers:** Blood's `tls` library speaks TLS 1.3 only. When a server rejects TLS 1.3, `bloodtls` sends a raw TLS 1.2 `ClientHello` to detect the negotiated version and cipher suite, without completing full TLS 1.2 certificate-chain verification.
-- **Certificate metadata:** Blood's `tls.PeerInfo` exposes chain length and leaf `not_after`, but not yet certificate Subject/SAN fields.
+- **Linux:** Install Wayland/X11 + `wgpu-native` v29.0.1.1 deps once, then build and optionally install desktop menu integration:
+  ```bash
+  ./scripts/install-linux-ui-deps.sh
+  blood build bloodtls_gui.main --release --opt z --lto full -o gui/bloodtls-gui
+  strip --strip-all gui/bloodtls-gui
+  ./scripts/install-desktop.sh
+  ```
+- **macOS:** Build `gui/bloodtls-gui` and bundle `bloodtls.app` with `./scripts/package-macos.sh`.
+- **Windows:** Build with `blood build bloodtls_gui.main --release --opt z --lto full -o gui/bloodtls-gui.exe`.
 
 ---
 
 ## License
 
-MIT License — Copyright (c) 2026 **Doğan Aydın**. See [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).
+
