@@ -1,6 +1,6 @@
 namespace bloodtls
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum TlsVersion {
     Tls13
     Tls12Only
@@ -8,6 +8,7 @@ pub enum TlsVersion {
     Failed
 }
 
+@derive(std.Json)
 pub struct TlsInfo {
     pub version: TlsVersion
     pub version_label: str
@@ -20,6 +21,7 @@ pub struct TlsInfo {
     pub error: str
 }
 
+@derive(std.Json)
 pub struct HeaderIssue {
     pub header: str
     pub label: str
@@ -29,6 +31,7 @@ pub struct HeaderIssue {
     pub tip: str
 }
 
+@derive(std.Json)
 pub struct HttpInfo {
     pub ok: bool
     pub status: u16
@@ -40,6 +43,7 @@ pub struct HttpInfo {
     pub error: str
 }
 
+@derive(std.Json)
 pub struct Finding {
     pub rule_id: str
     pub severity: str
@@ -47,6 +51,7 @@ pub struct Finding {
     pub tip: str
 }
 
+@derive(std.Json)
 pub struct HostReport {
     pub host: str
     pub grade: str

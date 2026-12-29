@@ -7,6 +7,7 @@ pub enum Msg {
     ImportHosts
     StartScan
     ScanStep { index: u64 }
+    PollScan
     SelectHost { index: u64 }
     ClearAll
     Quit
@@ -23,6 +24,9 @@ pub struct AppState {
     scan_index: u64
     status_msg: str
     total_ms: f64
+    stream_path: str
+    scan_started_ns: u64
+    scan_gen: u64
 }
 
 fn initial_state() -> AppState {
@@ -35,6 +39,9 @@ fn initial_state() -> AppState {
         scan_index: 0u64,
         status_msg: "Ready",
         total_ms: 0.0,
+        stream_path: "",
+        scan_started_ns: 0u64,
+        scan_gen: 0u64,
     }
 }
 
@@ -163,7 +170,7 @@ fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
                 let h = s.targets[i]
                 let is_sel = i == s.selected
                 let rep_opt = find_report(s.reports, h)
-                let scanning_now = s.scanning && i == s.scan_index && rep_opt is .None
+                let scanning_now = s.scanning && rep_opt is .None
                 let row_bg = if is_sel { c_surface2() } else { rgba(0xFFFFFFu32, 0.0) }
                 let row_border = if is_sel { c_border_hi() } else { rgba(0xFFFFFFu32, 0.0) }
                 let st_row = v.style(ui.Style {
@@ -196,7 +203,7 @@ fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
                                 let exp = if r.tls.has_cert_expiry { "cert ${r.tls.cert_days_left}d" } else { "cert n/a" }
                                 "${r.tls.version_label}  ·  ${exp}  ·  ${ms_text(r.elapsed_ms)}"
                             },
-                            .None => if scanning_now { "Scanning…" } else if s.scanning { "Queued" } else { "Not scanned" },
+                            .None => if scanning_now { "Scanning…" } else { "Not scanned" },
                         }
                         v.text("h_sub", meta, st_sub)
                     }
@@ -283,7 +290,7 @@ fn draw_empty(s: AppState, mut v: ui.View<Msg>) {
             let idx = if s.selected < s.targets.len() { s.selected } else { 0u64 }
             v.text("empty_title", s.targets[idx], st_title)
             if s.scanning {
-                v.text("empty_tag", "Scanning ${s.scan_index + 1u64} of ${s.targets.len()}…", st_tag)
+                v.text("empty_tag", "Scanning ${s.reports.len()} of ${s.targets.len()} done…", st_tag)
                 v.text("empty_body", "Results appear here as each host finishes.", st_body)
             } else {
                 v.text("empty_tag", "Type it. Scan it. Graded in milliseconds.", st_tag)
@@ -608,7 +615,7 @@ fn add_hosts(mut s: AppState, hosts: Vec<str>) -> u64 {
     added
 }
 
-fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>, roots: tls.TrustStore) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, http.Client } {
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>, roots: tls.TrustStore) needs { std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, http.Client } {
     match move msg {
         Msg.InputChanged { text } => {
             s.input_text = text
@@ -644,6 +651,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>, roots: tls.TrustSt
             s.status_msg = "Imported ${n} new host(s)"
         },
         Msg.ClearAll => {
+            cleanup_stream(mut s)
             s.targets = []
             s.reports = []
             s.selected = 0u64
@@ -655,6 +663,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>, roots: tls.TrustSt
             s.selected = index
         },
         Msg.Quit => {
+            cleanup_stream(mut s)
             cmds.quit()
         },
         Msg.ToggleFullscreen => {
@@ -668,38 +677,123 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>, roots: tls.TrustSt
                 s.status_msg = "No hosts to scan"
                 return
             }
+            if s.scanning { return }
             s.reports = []
             s.scanning = true
             s.scan_index = 0u64
             s.total_ms = 0.0
-            s.status_msg = "Scanning 1/${s.targets.len()}…"
-            cmds.send(Msg.ScanStep { index: 0u64 })
+            s.scan_gen = s.scan_gen + 1u64
+            s.scan_started_ns = std.sys.Clock.now()
+            cleanup_stream(mut s)
+            let dir = std.sys.temp_dir()
+            s.stream_path = "${dir}/bloodtls-gui-${s.scan_gen}-${s.scan_started_ns}.json"
+            let _ = try { std.sys.Fs.write_atomic(s.stream_path, std.bytes.of_str("[]"))? } catch { _ => () }
+            let cmd = std.sys.command(self_exe())
+            std.sys.arg(mut cmd, "--scan-worker")
+            std.sys.arg(mut cmd, s.stream_path)
+            for h in s.targets { std.sys.arg(mut cmd, h) }
+            let launched = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: true, reset_sigpipe: true, detached: true })? } catch { _ => {
+                s.scanning = false
+                s.status_msg = "Could not start background scan"
+                return
+            } }
+            release_child(move launched)
+            s.status_msg = "Scanning ${s.targets.len()} host(s) concurrently…"
+            cmds.after(std.time.millis(80), Msg.PollScan)
         },
         Msg.ScanStep { index } => {
-            if !s.scanning || index >= s.targets.len() {
-                s.scanning = false
-                s.status_msg = "Done · ${s.reports.len()} host(s)"
-                return
+            let _ = index
+        },
+        Msg.PollScan => {
+            if !s.scanning { return }
+            let text = std.sys.Fs.read_text(s.stream_path) catch { _ => "" }
+            if text.len() > 0 {
+                let decoded: Vec<bloodtls.HostReport> = try { std.json.decode(text)? } catch { _ => [] }
+                if decoded.len() >= s.reports.len() {
+                    s.reports = decoded
+                }
             }
-            let host = s.targets[index].clone()
-            let rep = bloodtls.scan_host(host, roots, 8u64)
-            s.total_ms = s.total_ms + rep.elapsed_ms
-            s.reports.push(rep)
-            let next = index + 1u64
-            s.scan_index = next
-            if next < s.targets.len() {
-                s.status_msg = "Scanning ${next + 1u64}/${s.targets.len()}…"
-                cmds.send(Msg.ScanStep { index: next })
-            } else {
+            s.scan_index = s.reports.len()
+            if s.reports.len() >= s.targets.len() {
                 s.scanning = false
+                s.total_ms = (std.sys.Clock.now() - s.scan_started_ns).to_f64() / 1_000_000.0
                 s.status_msg = "Done · ${s.reports.len()} host(s)"
+                cleanup_stream(mut s)
+            } else {
+                s.status_msg = "Scanning · ${s.reports.len()}/${s.targets.len()} done"
+                cmds.after(std.time.millis(80), Msg.PollScan)
             }
         },
     }
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host, http.ClientFetch(http.ClientFetchConfig {}), http.DnsLookup, ui.WindowHost } {
+
+fn cleanup_stream(mut s: AppState) needs { std.sys.Fs } {
+    if s.stream_path.len() > 0 {
+        let _ = try { std.sys.Fs.remove(s.stream_path)? } catch { _ => () }
+        s.stream_path = ""
+    }
+}
+
+fn self_exe() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.os.linux() { return "/proc/self/exe" }
+    path_lookup("bloodtls-gui")
+}
+
+fn path_lookup(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = try { std.os.env("PATH")? } catch { _ => "" }
+    let b = std.bytes.of_str(path)
+    let start = 0u64
+    let i = 0u64
+    loop () {
+        if i >= b.len() || b[i] == 58u8 {
+            if i > start {
+                let seg = std.bytes.Bytes.new()
+                for j in start..i { seg.push_byte(b[j]) }
+                seg.push_byte(47u8)
+                seg.push_str(name)
+                let cand = try { seg.to_str()? } catch { _ => "" }
+                let ok = try { let _ = std.sys.Fs.lstat(cand)?; true } catch { _ => false }
+                if ok { return cand }
+            }
+            if i >= b.len() { break }
+            start = i + 1u64
+        }
+        i = i + 1u64
+        continue()
+    }
+    name.clone()
+}
+
+fn run_scan_worker(path: str, hosts: Vec<str>) -> u8 needs { std.sys.TlsRoots, std.sys.Fs, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    provide { std.tasks.PoolTasks } {
+        let roots = try { tls.TrustStore.system()? } catch { _ => return 1u8 }
+        let cfg = bloodtls.ScanConfig { timeout_sec: 8u64, concurrency: 16u64 }
+        let _ = bloodtls.scan_hosts_streaming(hosts, roots, cfg, path)
+    }
+    0u8
+}
+
+fn release_child(move child: std.sys.IoChild) needs { std.sys.Process } {
+    let det = std.sys.IoChild.detach(move child)
+    match move det {
+        .Ok(pid) => { let _ = pid },
+        .Err(std.sys.IoDetachError { child, error }) => {
+            let _ = error
+            try { let closed = std.sys.IoChild.close(move child)? } catch { _ => () }
+        },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.ClientFetch(http.ClientFetchConfig {}), http.DnsLookup, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len() >= 2 && args[0] == "--scan-worker" {
+            let hosts: Vec<str> = []
+            for i in 2..args.len() { hosts.push(args[i].clone()) }
+            return run_scan_worker(args[1], hosts)
+        }
+
         let roots = try { tls.TrustStore.system()? } catch { _ => return 1u8 }
         ui.app.run(
             "bloodtls",

@@ -1,0 +1,249 @@
+namespace bloodtls
+
+fn http_fail(t0: u64, err: str) -> HttpInfo needs { std.sys.Clock } {
+    let ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+    HttpInfo {
+        ok: false,
+        status: 0u16,
+        latency_ms: ms,
+        server: "-",
+        hsts_max_age: -1,
+        present_headers: [],
+        missing: [],
+        error: err.clone(),
+    }
+}
+
+fn lower_name(b: [u8], from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in from..to {
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 { out.push_byte(ch + 32u8) } else { out.push_byte(ch) }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+fn slice_trim(b: [u8], from: u64, to: u64) -> str {
+    let a = from
+    let z = to
+    loop () {
+        if a < z && (b[a] == 32u8 || b[a] == 9u8) { a = a + 1u64; continue() }
+        break
+    }
+    loop () {
+        if z > a && (b[z - 1u64] == 32u8 || b[z - 1u64] == 9u8 || b[z - 1u64] == 13u8) { z = z - 1u64; continue() }
+        break
+    }
+    let out = std.bytes.Bytes.new()
+    for i in a..z { out.push_byte(b[i]) }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+/// HTTPS GET over TLS 1.3 (ALPN http/1.1) without the `http.Client` service, so it can run
+/// on a dedicated thread. Parses the status line and response headers only.
+pub fn audit_http_tls(host: str, roots: tls.TrustStore, timeout_sec: u64) -> HttpInfo needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let t0 = std.sys.Clock.now()
+    let ips = try { std.sys.Dns.resolve(host)? } catch { _ => [] }
+    let ip_opt: Option<std.sys.Ipv4Addr> = .None
+    for s in ips {
+        if ip_opt is .None {
+            let parsed: Option<std.sys.Ipv4Addr> = try { .Some(std.sys.Ipv4Addr.parse(s)?) } catch { _ => .None }
+            if parsed is .Some(v) { ip_opt = .Some(v) }
+        }
+    }
+    let ip = match ip_opt {
+        .Some(v) => v,
+        .None => return http_fail(t0, "DNS resolution failed"),
+    }
+    let fd = try {
+        std.sys.Net.connect(std.sys.SocketAddr.v4(ip, 443u16), .Some(std.os.Timespec { sec: timeout_sec.to_i64(), nsec: 0 }))?
+    } catch { e => return http_fail(t0, "TCP connect failed: ${e.kind}") }
+    let info = fetch_over_tls(host, roots, timeout_sec, fd, t0)
+    std.sys.Net.close_quiet(move fd)
+    info
+}
+
+fn fetch_over_tls(host: str, roots: tls.TrustStore, timeout_sec: u64, fd: std.os.Fd, t0: u64) -> HttpInfo needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let name = try { tls.ServerName.parse(host)? } catch { _ => return http_fail(t0, "invalid TLS server name") }
+    let seedv = try { std.sys.Random.bytes(32u64)? } catch { _ => [] }
+    let seed: [u8; 32] = [0u8; 32]
+    for i in 0..32u64 {
+        if i < seedv.len() { seed[i] = seedv[i] }
+    }
+    let cfg = tls.ClientConfig { server_name: name, roots: roots.clone(), alpn: ["http/1.1"] }
+    let poll = try { std.sys.Poll.open()? } catch { e => return http_fail(t0, "poll: ${e}") }
+    try {
+        std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    } catch { e => {
+        std.sys.Poll.close(mut poll) ?? ()
+        return http_fail(t0, "poll: ${e}")
+    } }
+    let events: Vec<std.sys.PollEvent> = []
+    let rx = std.bytes.Bytes.new()
+    let tx = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + timeout_sec * 1_000_000_000u64
+    let plain = std.bytes.Bytes.new()
+    let outcome: HttpInfo = try {
+        loop (hs: tls.TlsHandshake = tls.TlsHandshake.client(move cfg, seed, std.sys.Clock.wall())) {
+            match hs.step(mut rx, mut tx)? {
+                .Established { session, peer } => {
+                    let _ = peer
+                    let req = std.bytes.Bytes.new()
+                    req.push_str("GET / HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: bloodtls/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n")
+                    tx.reserve(tls.sealed_len(req.len()) + 64u64)
+                    let sealed = session.seal(req.view_of(), mut tx)
+                    if sealed is .Err(_) {
+                        session.abort()
+                        break http_fail(t0, "TLS seal failed")
+                    }
+                    let sent_ok = true
+                    loop () {
+                        if tx.len() == 0 { break }
+                        let sent = try { std.sys.Net.send(fd, tx.view_of())?; true } catch { _ => false }
+                        if !sent { sent_ok = false; break }
+                        tx.clear()
+                        continue()
+                    }
+                    if !sent_ok {
+                        session.abort()
+                        break http_fail(t0, "send failed")
+                    }
+                    let done = false
+                    loop () {
+                        // Drain complete records.
+                        loop () {
+                            let before = rx.len()
+                            let opened = try { session.open(mut rx, mut plain, mut tx)? } catch { _ => .NeedMore }
+                            match opened {
+                                .NeedMore => { break },
+                                .PeerClosed => { done = true; break },
+                                .Data => {},
+                                .Handled => {},
+                            }
+                            if rx.len() == before { break }
+                            continue()
+                        }
+                        if tx.len() > 0 {
+                            let _ = try { std.sys.Net.send(fd, tx.view_of())? } catch { _ => () }
+                            tx.clear()
+                        }
+                        if done { break }
+                        if header_end(plain.view_of()) { break }
+                        if plain.len() > 262144u64 { break }
+                        let now = std.sys.Clock.now()
+                        if now >= deadline { break }
+                        let n = try { std.sys.Poll.wait(mut poll, mut events, .Some(deadline - now))? } catch { _ => 0u64 }
+                        if n == 0 { break }
+                        let got = try { std.sys.Net.recv_upto(fd, mut rx, 16640u64)? } catch { _ => 0u64 }
+                        if got == 0 { break }
+                        continue()
+                    }
+                    session.abort()
+                    break parse_http_head(plain, t0)
+                },
+                .NeedMore { hs: waiting } => {
+                    if tx.len() > 0 {
+                        let _ = try { std.sys.Net.send(fd, tx.view_of())? } catch { e => { let _ = waiting.abort(); break http_fail(t0, "send: ${e.kind}") } }
+                        tx.clear()
+                    }
+                    let now = std.sys.Clock.now()
+                    if now >= deadline { let _ = waiting.abort(); break http_fail(t0, "timeout") }
+                    let n = try { std.sys.Poll.wait(mut poll, mut events, .Some(deadline - now))? } catch { e => { let _ = waiting.abort(); break http_fail(t0, "poll: ${e}") } }
+                    if n == 0 { let _ = waiting.abort(); break http_fail(t0, "timeout") }
+                    let got = try { std.sys.Net.recv_upto(fd, mut rx, 16640u64)? } catch { e => { let _ = waiting.abort(); break http_fail(t0, "recv: ${e.kind}") } }
+                    if got == 0 { let _ = waiting.abort(); break http_fail(t0, "closed during handshake") }
+                    continue(waiting)
+                },
+            }
+        }
+    } catch {
+        e => http_fail(t0, "${e}")
+    }
+    std.sys.Poll.close(mut poll) ?? ()
+    outcome
+}
+
+fn header_end(b: [u8]) -> bool {
+    if b.len() < 4u64 { return false }
+    for i in 0..(b.len() - 3u64) {
+        if b[i] == 13u8 && b[i + 1u64] == 10u8 && b[i + 2u64] == 13u8 && b[i + 3u64] == 10u8 { return true }
+    }
+    false
+}
+
+fn parse_http_head(plain: std.bytes.Bytes, t0: u64) -> HttpInfo needs { std.sys.Clock } {
+    let b = plain.view_of()
+    if !header_end(b) { return http_fail(t0, "no HTTP response headers") }
+    // status line
+    let line_end = 0u64
+    for i in 0..b.len() {
+        if b[i] == 10u8 { line_end = i; break }
+    }
+    let sp = 0u64
+    for i in 0..line_end {
+        if b[i] == 32u8 { sp = i; break }
+    }
+    let status = 0u16
+    let k = sp + 1u64
+    loop () {
+        if k >= line_end { break }
+        let ch = b[k]
+        if ch < 48u8 || ch > 57u8 { break }
+        status = status * 10u16 + (ch - 48u8).to_u16()
+        k = k + 1u64
+        continue()
+    }
+    if status == 0u16 { return http_fail(t0, "malformed HTTP status line") }
+
+    let names: Vec<str> = []
+    let values: Vec<str> = []
+    let pos = line_end + 1u64
+    loop () {
+        if pos >= b.len() { break }
+        let e = pos
+        loop () {
+            if e >= b.len() || b[e] == 10u8 { break }
+            e = e + 1u64
+            continue()
+        }
+        if e == pos || (e == pos + 1u64 && b[pos] == 13u8) { break }
+        let colon = e
+        for i in pos..e {
+            if b[i] == 58u8 { colon = i; break }
+        }
+        if colon < e {
+            names.push(lower_name(b, pos, colon))
+            values.push(slice_trim(b, colon + 1u64, e))
+        }
+        pos = e + 1u64
+        continue()
+    }
+
+    let rules = security_header_rules()
+    let present: Vec<str> = []
+    let missing: Vec<HeaderIssue> = []
+    for r in rules {
+        let found = false
+        for nm in names {
+            if nm == r.header { found = true }
+        }
+        if found { present.push(r.label.clone()) } else { missing.push(r.clone()) }
+    }
+    let hsts_age = -1
+    let server = "-"
+    for i in 0..names.len() {
+        if names[i] == "strict-transport-security" { hsts_age = parse_hsts_max_age(values[i]) }
+        if names[i] == "server" { server = values[i].clone() }
+    }
+    let ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+    HttpInfo {
+        ok: true,
+        status: status,
+        latency_ms: ms,
+        server: server,
+        hsts_max_age: hsts_age,
+        present_headers: present,
+        missing: missing,
+        error: "",
+    }
+}

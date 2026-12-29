@@ -88,34 +88,42 @@ pub fn parse_hosts_text(content: str) -> Vec<str> {
     hosts
 }
 
-pub fn scan_host(host: str, roots: tls.TrustStore, timeout_sec: u64) -> HostReport needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, http.Client } {
+pub fn scan_host(host: str, roots: tls.TrustStore, timeout_sec: u64) -> HostReport needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let t0 = std.sys.Clock.now()
-    let tls_info = inspect_tls(host, roots, timeout_sec)
-    let http_info = audit_http(host)
+    // TLS probe and HTTP header fetch are independent: run them together.
+    let (tls_info, http_info) = all {
+        inspect_tls(host, roots, timeout_sec),
+        audit_http_tls(host, roots, timeout_sec),
+    }
     let elapsed_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
     evaluate_posture(host, tls_info, http_info, elapsed_ms)
 }
 
-pub fn scan_hosts(hosts: Vec<str>, roots: tls.TrustStore, cfg: ScanConfig) -> Vec<HostReport> needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, http.Client } {
+pub fn scan_hosts(hosts: Vec<str>, roots: tls.TrustStore, cfg: ScanConfig) -> Vec<HostReport> needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let batch_size = if cfg.concurrency == 0u64 { 1u64 } else { cfg.concurrency }
     let timeout = if cfg.timeout_sec == 0u64 { 8u64 } else { cfg.timeout_sec }
-    let all: Vec<HostReport> = []
-    let idx = 0u64
-    let n = hosts.len()
-    loop () {
-        if idx >= n { break }
-        let batch: Vec<str> = []
-        let end = idx + batch_size
-        if end > n { end = n }
-        for j in idx..end {
-            batch.push(hosts[j].clone())
-        }
-        let rows = std.tasks.par_map(batch, { h => scan_host(h, roots, timeout) })
-        for r in rows {
-            all.push(r.clone())
-        }
-        idx = end
-        continue()
-    }
-    all
+    // Bounded worker pool: up to `batch_size` hosts run at once, and a free
+    // worker picks up the next host immediately instead of waiting for a batch.
+    // Results keep input order.
+    std.tasks.for_n_bounded(hosts.len(), batch_size, { i => scan_host(hosts[i], roots, timeout) })
+}
+
+/// Scans hosts with a bounded worker pool and publishes each result to `path`
+/// (a JSON array snapshot) as soon as that host finishes, so another process
+/// can show results live. Returns the reports in input order.
+pub fn scan_hosts_streaming(hosts: Vec<str>, roots: tls.TrustStore, cfg: ScanConfig, path: str) -> Vec<HostReport> needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let limit = if cfg.concurrency == 0u64 { 1u64 } else { cfg.concurrency }
+    let timeout = if cfg.timeout_sec == 0u64 { 8u64 } else { cfg.timeout_sec }
+    let done = std.sync.Shared.new_mutex<Vec<HostReport>>([])
+    let rows = std.tasks.for_n_bounded(hosts.len(), limit, { i => {
+        let rep = scan_host(hosts[i], roots, timeout)
+        std.sync.Shared.with_mutex(done, { mut v => {
+            v.push(rep.clone())
+            let text = std.json.encode(v)
+            let _ = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { _ => () }
+        } })
+        rep
+    } })
+    std.sync.Shared.release_mutex(move done)
+    rows
 }
