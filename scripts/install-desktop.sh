@@ -29,7 +29,7 @@ fi
 
 if [ ! -x "$ROOT/gui/bloodtls-gui" ]; then
   echo "gui/bloodtls-gui not found; building release binary..."
-  (cd "$ROOT" && "${BLOOD:-$HOME/.blood/bin/blood}" build bloodtls_gui.main --release -o gui/bloodtls-gui)
+  (cd "$ROOT" && "${BLOOD:-$HOME/.blood/bin/blood}" build bloodtls_gui.main --release --opt z --lto full -o gui/bloodtls-gui && strip --strip-all gui/bloodtls-gui || true)
 fi
 
 mkdir -p "$BIN_DIR" "$APPS_DIR" "$ICON_ROOT/scalable/apps"

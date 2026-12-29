@@ -36,7 +36,7 @@ fn usage_text() -> str {
 }
 
 pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.ClientFetch(http.ClientFetchConfig {}), http.DnsLookup } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         let hosts: Vec<str> = []
         let file_path = ""
