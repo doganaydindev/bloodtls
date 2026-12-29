@@ -1,0 +1,159 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without leading v (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-unix:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x86_64
+          - os: macos-14
+            target: darwin-aarch64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Blood toolchain
+        shell: bash
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Install Linux UI dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: ./scripts/install-linux-ui-deps.sh
+
+      - name: Run tests
+        shell: bash
+        run: blood test
+
+      - name: Build CLI and GUI (--opt z --lto full)
+        shell: bash
+        run: |
+          blood build bloodtls.main --release --opt z --lto full -o bloodtls
+          blood build bloodtls_gui.main --release --opt z --lto full -o gui/bloodtls-gui
+          strip bloodtls gui/bloodtls-gui || true
+
+      - name: Package archive
+        shell: bash
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          STAGE="dist/bloodtls-v${VER}-${TARGET}"
+          mkdir -p "$STAGE"
+          cp bloodtls gui/bloodtls-gui LICENSE README.md "$STAGE/"
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            mkdir -p "$STAGE/assets/icons" "$STAGE/assets/linux"
+            cp assets/icons/bloodtls-*.png assets/icons/bloodtls.svg "$STAGE/assets/icons/"
+            cp assets/linux/bloodtls.desktop "$STAGE/assets/linux/"
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            ./scripts/package-macos.sh "$STAGE/bloodtls.app" "$VER"
+          fi
+          tar -czf "dist/bloodtls-v${VER}-${TARGET}.tar.gz" -C dist "bloodtls-v${VER}-${TARGET}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*.tar.gz
+
+  build-windows:
+    name: Build windows-x86_64
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $v = "${{ inputs.version }}"
+          } else {
+            $v = "${{ github.ref_name }}".TrimStart('v')
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$v"
+
+      - name: Install Blood toolchain
+        shell: pwsh
+        run: |
+          irm https://blood-lang.org/install.ps1 | iex
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.blood\bin"
+
+      - name: Run tests and build
+        shell: pwsh
+        run: |
+          blood test
+          blood build bloodtls.main --release --opt z --lto full -o bloodtls.exe
+          blood build bloodtls_gui.main --release --opt z --lto full -o gui/bloodtls-gui.exe
+
+      - name: Package zip
+        shell: pwsh
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          $stage = "dist/bloodtls-v$env:VER-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path "$stage/assets/icons" | Out-Null
+          Copy-Item bloodtls.exe, gui/bloodtls-gui.exe, LICENSE, README.md $stage
+          Copy-Item assets/icons/bloodtls.ico "$stage/assets/icons/"
+          Compress-Archive -Path $stage -DestinationPath "dist/bloodtls-v$env:VER-windows-x86_64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-x86_64
+          path: dist/*.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-unix, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums.txt
+        shell: bash
+        run: |
+          cd dist
+          sha256sum bloodtls-v* > checksums.txt
+          cat checksums.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/bloodtls-v*
+            dist/checksums.txt
+
