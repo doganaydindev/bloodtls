@@ -15,17 +15,82 @@ permissions:
   contents: write
 
 jobs:
-  build-unix:
-    name: Build ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-x86_64
-          - os: macos-14
-            target: darwin-aarch64
+  build-linux:
+    name: Build linux-x86_64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Clang >= 19 (C23 #embed for pkg/ui)
+        shell: bash
+        run: |
+          sudo apt-get update
+          if apt-cache show clang-20 >/dev/null 2>&1; then
+            sudo apt-get install -y clang-20 lld-20
+            sudo ln -sf /usr/bin/clang-20 /usr/local/bin/clang
+            sudo ln -sf /usr/bin/clang++-20 /usr/local/bin/clang++
+          elif apt-cache show clang-19 >/dev/null 2>&1; then
+            sudo apt-get install -y clang-19 lld-19
+            sudo ln -sf /usr/bin/clang-19 /usr/local/bin/clang
+            sudo ln -sf /usr/bin/clang++-19 /usr/local/bin/clang++
+          fi
+          which clang
+          clang --version
+
+      - name: Install Blood toolchain
+        shell: bash
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Install Linux UI dependencies
+        shell: bash
+        run: ./scripts/install-linux-ui-deps.sh
+
+      - name: Run tests
+        shell: bash
+        run: blood test
+
+      - name: Build CLI and GUI (--opt z --lto full)
+        shell: bash
+        run: |
+          blood build bloodtls.main --release --opt z --lto full -o bloodtls
+          blood build bloodtls_gui.main --release --opt z --lto full -o gui/bloodtls-gui
+          strip --strip-all bloodtls gui/bloodtls-gui || strip bloodtls gui/bloodtls-gui || true
+          ls -lh bloodtls gui/bloodtls-gui
+
+      - name: Package archive
+        shell: bash
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+          TARGET: linux-x86_64
+        run: |
+          STAGE="dist/bloodtls-v${VER}-${TARGET}"
+          mkdir -p "$STAGE/assets/icons" "$STAGE/assets/linux"
+          cp bloodtls gui/bloodtls-gui LICENSE README.md "$STAGE/"
+          cp assets/icons/bloodtls-*.png assets/icons/bloodtls.svg "$STAGE/assets/icons/"
+          cp assets/linux/bloodtls.desktop "$STAGE/assets/linux/"
+          tar -czf "dist/bloodtls-v${VER}-${TARGET}.tar.gz" -C dist "bloodtls-v${VER}-${TARGET}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-x86_64
+          path: dist/*.tar.gz
+
+  build-macos:
+    name: Build darwin-aarch64
+    runs-on: macos-15
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -45,11 +110,6 @@ jobs:
           curl -fsSL https://blood-lang.org/install.sh | sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Install Linux UI dependencies
-        if: runner.os == 'Linux'
-        shell: bash
-        run: ./scripts/install-linux-ui-deps.sh
-
       - name: Run tests
         shell: bash
         run: blood test
@@ -65,23 +125,17 @@ jobs:
         shell: bash
         env:
           VER: ${{ steps.ver.outputs.version }}
-          TARGET: ${{ matrix.target }}
+          TARGET: darwin-aarch64
         run: |
           STAGE="dist/bloodtls-v${VER}-${TARGET}"
           mkdir -p "$STAGE"
           cp bloodtls gui/bloodtls-gui LICENSE README.md "$STAGE/"
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            mkdir -p "$STAGE/assets/icons" "$STAGE/assets/linux"
-            cp assets/icons/bloodtls-*.png assets/icons/bloodtls.svg "$STAGE/assets/icons/"
-            cp assets/linux/bloodtls.desktop "$STAGE/assets/linux/"
-          elif [ "${{ runner.os }}" = "macOS" ]; then
-            ./scripts/package-macos.sh "$STAGE/bloodtls.app" "$VER"
-          fi
+          ./scripts/package-macos.sh "$STAGE/bloodtls.app" "$VER"
           tar -czf "dist/bloodtls-v${VER}-${TARGET}.tar.gz" -C dist "bloodtls-v${VER}-${TARGET}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.target }}
+          name: dist-darwin-aarch64
           path: dist/*.tar.gz
 
   build-windows:
@@ -107,6 +161,7 @@ jobs:
         run: |
           irm https://blood-lang.org/install.ps1 | iex
           Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.blood\bin"
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:LOCALAPPDATA\blood\bin"
 
       - name: Run tests and build
         shell: pwsh
@@ -133,8 +188,8 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-unix, build-windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-macos, build-windows]
+    if: always() && needs.build-linux.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -156,4 +211,3 @@ jobs:
           files: |
             dist/bloodtls-v*
             dist/checksums.txt
-
