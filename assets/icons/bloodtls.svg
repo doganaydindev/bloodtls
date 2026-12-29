@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17171E"/>
+      <stop offset="1" stop-color="#0B0B0F"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E63946"/>
+      <stop offset="1" stop-color="#B71C24"/>
+    </linearGradient>
+    <linearGradient id="lock" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F1F8F5"/>
+      <stop offset="1" stop-color="#D8EBE4"/>
+    </linearGradient>
+  </defs>
+  <!-- rounded near-black tile -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)"/>
+  <rect x="26" y="26" width="460" height="460" rx="106" fill="none" stroke="#26262F" stroke-width="4"/>
+  <!-- blood drop -->
+  <path d="M256 78 C256 78 132 226 132 312 C132 382 188 434 256 434 C324 434 380 382 380 312 C380 226 256 78 256 78 Z" fill="url(#drop)"/>
+  <!-- highlight on the drop -->
+  <path d="M196 300 C190 330 200 360 222 378" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="14" stroke-linecap="round"/>
+  <!-- lock shackle -->
+  <path d="M216 306 L216 282 C216 258 234 242 256 242 C278 242 296 258 296 282 L296 306" fill="none" stroke="url(#lock)" stroke-width="20" stroke-linecap="round"/>
+  <!-- lock body -->
+  <rect x="192" y="300" width="128" height="96" rx="20" fill="url(#lock)"/>
+  <!-- keyhole -->
+  <circle cx="256" cy="340" r="13" fill="#8E1420"/>
+  <path d="M250 346 L262 346 L267 376 L245 376 Z" fill="#8E1420"/>
+</svg>

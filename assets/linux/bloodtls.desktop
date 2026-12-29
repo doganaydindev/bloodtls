@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=bloodtls
+GenericName=TLS & HTTP Security Posture Scanner
+Comment=Scan TLS versions, certificates and HTTP security headers, graded A+ to F
+Exec=bloodtls-gui
+Icon=bloodtls
+Terminal=false
+Categories=Network;Security;Utility;
+Keywords=TLS;SSL;HTTPS;Security;Certificate;
+StartupNotify=true
+StartupWMClass=bloodtls
