@@ -67,7 +67,7 @@ fn failed_tls(err: str) -> TlsInfo {
         chain_len: 0u8,
         cert_days_left: 0,
         has_cert_expiry: false,
-        error: err,
+        error: err.clone(),
     }
 }
 
@@ -79,7 +79,7 @@ pub fn inspect_tls(host: str, roots: tls.TrustStore, timeout_sec: u64) -> TlsInf
     let ip_opt: Option<std.sys.Ipv4Addr> = .None
     for s in ips {
         if ip_opt is .None {
-            let parsed = try { .Some(std.sys.Ipv4Addr.parse(s)?) } catch { _ => .None }
+            let parsed: Option<std.sys.Ipv4Addr> = try { .Some(std.sys.Ipv4Addr.parse(s)?) } catch { _ => .None }
             if parsed is .Some(v) { ip_opt = .Some(v) }
         }
     }
@@ -91,7 +91,7 @@ pub fn inspect_tls(host: str, roots: tls.TrustStore, timeout_sec: u64) -> TlsInf
     let fd = try {
         std.sys.Net.connect(
             std.sys.SocketAddr.v4(ip, 443u16),
-            .Some(std.os.Timespec { sec: timeout_sec as i64, nsec: 0 }),
+            .Some(std.os.Timespec { sec: timeout_sec.to_i64(), nsec: 0 }),
         )?
     } catch { e => return failed_tls("TCP connect failed: ${e.kind}") }
 

@@ -34,13 +34,13 @@ test "tls12 ClientHello structure and ServerHello parser" {
     assert v[9] == 0x03u8 && v[10] == 0x03u8
 
     let sh = std.bytes.Bytes.new()
-    sh.push(0x16u8); sh.push(0x03u8); sh.push(0x03u8); sh.push(0x00u8); sh.push(0x2Au8)
-    sh.push(0x02u8); sh.push(0x00u8); sh.push(0x00u8); sh.push(0x26u8)
-    sh.push(0x03u8); sh.push(0x03u8)
-    for _ in 0..32u64 { sh.push(0xAAu8) }
-    sh.push(0x00u8)
-    sh.push(0xC0u8); sh.push(0x2Fu8)
-    sh.push(0x00u8)
+    sh.push_byte(0x16u8); sh.push_byte(0x03u8); sh.push_byte(0x03u8); sh.push_byte(0x00u8); sh.push_byte(0x2Au8)
+    sh.push_byte(0x02u8); sh.push_byte(0x00u8); sh.push_byte(0x00u8); sh.push_byte(0x26u8)
+    sh.push_byte(0x03u8); sh.push_byte(0x03u8)
+    for _ in 0..32u64 { sh.push_byte(0xAAu8) }
+    sh.push_byte(0x00u8)
+    sh.push_byte(0xC0u8); sh.push_byte(0x2Fu8)
+    sh.push_byte(0x00u8)
     let parsed = parse_tls12_server_hello(sh.view_of())
     assert parsed is .Ok(_)
     if parsed is .Ok(h) {
@@ -50,8 +50,8 @@ test "tls12 ClientHello structure and ServerHello parser" {
     }
 
     let alert = std.bytes.Bytes.new()
-    alert.push(0x15u8); alert.push(0x03u8); alert.push(0x03u8); alert.push(0x00u8); alert.push(0x02u8)
-    alert.push(0x02u8); alert.push(0x28u8)
+    alert.push_byte(0x15u8); alert.push_byte(0x03u8); alert.push_byte(0x03u8); alert.push_byte(0x00u8); alert.push_byte(0x02u8)
+    alert.push_byte(0x02u8); alert.push_byte(0x28u8)
     assert parse_tls12_server_hello(alert.view_of()) is .Err(_)
 }
 
@@ -77,16 +77,16 @@ test "grading property: score monotonic and bounded 0..100" {
         missing: [],
         error: "",
     }
-    let perfect = evaluate_posture("good.example", base_tls.clone(), clean_http.clone(), 50.0)
+    let perfect = evaluate_posture("good.example", base_tls, clean_http, 50.0)
     assert perfect.score == 100
     assert perfect.grade == "A+"
 
     let expired_tls = TlsInfo { cert_days_left: -1, ..base_tls.clone() }
-    let exp_rep = evaluate_posture("expired.example", expired_tls, clean_http.clone(), 50.0)
+    let exp_rep = evaluate_posture("expired.example", expired_tls, clean_http, 50.0)
     assert exp_rep.grade == "F"
 
     let tls12 = TlsInfo { version: TlsVersion.Tls12Only, version_label: "TLS 1.2 only", has_cert_expiry: false, ..base_tls.clone() }
-    let rep12 = evaluate_posture("legacy.example", tls12, clean_http.clone(), 50.0)
+    let rep12 = evaluate_posture("legacy.example", tls12, clean_http, 50.0)
     assert rep12.score == 80
     assert rep12.grade == "B"
 
@@ -122,7 +122,7 @@ test "json_escape and SARIF 2.1.0 output structure" {
     }
     let rep = evaluate_posture("test.example", t, h, 20.0)
     let j = render_json([rep.clone()], 20.0)
-    assert j.as_bytes().len() > 100u64
+    assert j.len() > 100u64
     let sarif = render_sarif([rep])
-    assert sarif.as_bytes().len() > 200u64
+    assert sarif.len() > 200u64
 }

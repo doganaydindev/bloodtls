@@ -8,7 +8,6 @@ pub enum TlsVersion {
     Failed
 }
 
-@derive(Clone)
 pub struct TlsInfo {
     pub version: TlsVersion
     pub version_label: str
@@ -21,7 +20,6 @@ pub struct TlsInfo {
     pub error: str
 }
 
-@derive(Clone)
 pub struct HeaderIssue {
     pub header: str
     pub label: str
@@ -31,7 +29,6 @@ pub struct HeaderIssue {
     pub tip: str
 }
 
-@derive(Clone)
 pub struct HttpInfo {
     pub ok: bool
     pub status: u16
@@ -43,7 +40,6 @@ pub struct HttpInfo {
     pub error: str
 }
 
-@derive(Clone)
 pub struct Finding {
     pub rule_id: str
     pub severity: str
@@ -51,7 +47,6 @@ pub struct Finding {
     pub tip: str
 }
 
-@derive(Clone)
 pub struct HostReport {
     pub host: str
     pub grade: str

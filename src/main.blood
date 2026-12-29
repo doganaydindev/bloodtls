@@ -1,35 +1,37 @@
 namespace bloodtls
 
 fn parse_u64_positive(s: str) -> Option<u64> {
-    let b = s.as_bytes()
+    let b = std.bytes.of_str(s)
     if b.len() == 0 { return .None }
     let acc = 0u64
     for i in 0..b.len() {
         let ch = b[i]
         if ch < 48u8 || ch > 57u8 { return .None }
-        acc = acc * 10u64 + ((ch - 48u8) as u64)
+        acc = acc * 10u64 + (ch - 48u8).to_u64()
     }
     if acc == 0u64 { .None } else { .Some(acc) }
 }
 
 fn usage_text() -> str {
-    "bloodtls 0.1.0 — Fast parallel TLS & HTTP security posture scanner (Blood 0.0.26)\n\n" +
-    "USAGE:\n" +
-    "  bloodtls [OPTIONS] <host...>\n" +
-    "  bloodtls -f hosts.txt [OPTIONS]\n\n" +
-    "OPTIONS:\n" +
-    "  -f, --file <PATH>        Read target hosts from file (one per line, # comments ok)\n" +
-    "  -c, --concurrency <N>    Max parallel host scans (default: 8)\n" +
-    "  -t, --timeout <SEC>      Per-host TLS connect/handshake timeout in seconds (default: 8)\n" +
-    "  --format <FMT>           Output format: table | json | sarif (default: table)\n" +
-    "  --json                   Shorthand for --format json\n" +
-    "  --sarif                  Shorthand for --format sarif\n" +
-    "  --no-color               Disable ANSI colors in table output\n" +
-    "  -V, --version            Print version\n" +
-    "  -h, --help               Print this help\n\n" +
-    "EXAMPLES:\n" +
-    "  bloodtls example.com github.com cloudflare.com\n" +
-    "  bloodtls -f hosts.txt -c 16 -t 5 --format sarif > bloodtls.sarif\n"
+    let b = std.bytes.Bytes.new()
+    b.push_str("bloodtls 0.1.0 — Fast parallel TLS & HTTP security posture scanner (Blood 0.0.26)\n\n")
+    b.push_str("USAGE:\n")
+    b.push_str("  bloodtls [OPTIONS] <host...>\n")
+    b.push_str("  bloodtls -f hosts.txt [OPTIONS]\n\n")
+    b.push_str("OPTIONS:\n")
+    b.push_str("  -f, --file <PATH>        Read target hosts from file (one per line, # comments ok)\n")
+    b.push_str("  -c, --concurrency <N>    Max parallel host scans (default: 8)\n")
+    b.push_str("  -t, --timeout <SEC>      Per-host TLS connect/handshake timeout in seconds (default: 8)\n")
+    b.push_str("  --format <FMT>           Output format: table | json | sarif (default: table)\n")
+    b.push_str("  --json                   Shorthand for --format json\n")
+    b.push_str("  --sarif                  Shorthand for --format sarif\n")
+    b.push_str("  --no-color               Disable ANSI colors in table output\n")
+    b.push_str("  -V, --version            Print version\n")
+    b.push_str("  -h, --help               Print this help\n\n")
+    b.push_str("EXAMPLES:\n")
+    b.push_str("  bloodtls example.com github.com cloudflare.com\n")
+    b.push_str("  bloodtls -f hosts.txt -c 16 -t 5 --format sarif > bloodtls.sarif\n")
+    try { b.to_str()? } catch { _ => "" }
 }
 
 pub fn main() fails { std.sys.IoError } {
@@ -72,7 +74,7 @@ pub fn main() fails { std.sys.IoError } {
                 format = args[i].clone()
             } else {
                 if normalize_host(a) is .Some(h) {
-                    hosts.push(h)
+                    hosts.push(h.clone())
                 }
             }
             i = i + 1u64
@@ -80,12 +82,12 @@ pub fn main() fails { std.sys.IoError } {
         }
 
         if file_path.len() > 0 {
-            let content = try { std.sys.Fs.read_text(file_path)? } catch { e => {
-                std.sys.Stdio.write_err("bloodtls: cannot read ${file_path}: ${e}\n")?
+            let content = try { std.sys.Fs.read_text(file_path)? } catch { _ => {
+                std.sys.Stdio.write_err_bytes("bloodtls: cannot read ${file_path}\n")?
                 return
             } }
             for h in parse_hosts_text(content) {
-                hosts.push(h)
+                hosts.push(h.clone())
             }
         }
 
@@ -95,7 +97,7 @@ pub fn main() fails { std.sys.IoError } {
         }
 
         let roots = try { tls.TrustStore.system()? } catch { _ => {
-            std.sys.Stdio.write_err("bloodtls: cannot load system TLS trust roots\n")?
+            std.sys.Stdio.write_err_bytes("bloodtls: cannot load system TLS trust roots\n")?
             return
         } }
 

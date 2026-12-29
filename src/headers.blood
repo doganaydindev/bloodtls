@@ -2,7 +2,7 @@ namespace bloodtls
 
 /// Parses `max-age=<seconds>` from an HSTS header value; returns -1 if absent/invalid.
 pub fn parse_hsts_max_age(val: str) -> i64 {
-    let b = val.as_bytes()
+    let b = std.bytes.of_str(val)
     let n = b.len()
     let i = 0u64
     loop () {
@@ -24,7 +24,7 @@ pub fn parse_hsts_max_age(val: str) -> i64 {
                 let ch = b[j]
                 if ch >= 48u8 && ch <= 57u8 {
                     if digits < 15u64 {
-                        acc = acc * 10 + ((ch - 48u8) as i64)
+                        acc = acc * 10 + (ch - 48u8).to_i64()
                     }
                     digits = digits + 1u64
                     j = j + 1u64

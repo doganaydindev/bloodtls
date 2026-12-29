@@ -7,7 +7,7 @@ fn is_ws(c: u8) -> bool {
 /// Normalizes a user-supplied host or URL into a bare hostname.
 /// Returns `.None` for empty strings, comments, or malformed inputs.
 pub fn normalize_host(raw: str) -> Option<str> {
-    let b = raw.as_bytes()
+    let b = std.bytes.of_str(raw)
     let start = 0u64
     let end = b.len()
     loop () {
@@ -27,9 +27,9 @@ pub fn normalize_host(raw: str) -> Option<str> {
     if start >= end { return .None }
     if b[start] == 35u8 { return .None }
 
-    if end - start >= 8u64 && b[start] == 104u8 && b[start+1u64] == 116u8 && b[start+2u64] == 116u8 && b[start+3u64] == 112u8 && b[start+4u64] == 115u8 && b[start+5u64] == 58u8 && b[start+6u64] == 47u8 && b[start+7u64] == 47u8 {
+    if end - start >= 8u64 && ascii_lower(b[start]) == 104u8 && ascii_lower(b[start+1u64]) == 116u8 && ascii_lower(b[start+2u64]) == 116u8 && ascii_lower(b[start+3u64]) == 112u8 && ascii_lower(b[start+4u64]) == 115u8 && b[start+5u64] == 58u8 && b[start+6u64] == 47u8 && b[start+7u64] == 47u8 {
         start = start + 8u64
-    } else if end - start >= 7u64 && b[start] == 104u8 && b[start+1u64] == 116u8 && b[start+2u64] == 116u8 && b[start+3u64] == 112u8 && b[start+4u64] == 58u8 && b[start+5u64] == 47u8 && b[start+6u64] == 47u8 {
+    } else if end - start >= 7u64 && ascii_lower(b[start]) == 104u8 && ascii_lower(b[start+1u64]) == 116u8 && ascii_lower(b[start+2u64]) == 116u8 && ascii_lower(b[start+3u64]) == 112u8 && b[start+4u64] == 58u8 && b[start+5u64] == 47u8 && b[start+6u64] == 47u8 {
         start = start + 7u64
     }
 
@@ -50,9 +50,9 @@ pub fn normalize_host(raw: str) -> Option<str> {
     for i in start..cut {
         let ch = b[i]
         if ch >= 65u8 && ch <= 90u8 {
-            out.push(ch + 32u8)
+            out.push_byte(ch + 32u8)
         } else {
-            out.push(ch)
+            out.push_byte(ch)
         }
     }
     let s = try { out.to_str()? } catch { _ => return .None }
@@ -61,7 +61,7 @@ pub fn normalize_host(raw: str) -> Option<str> {
 
 pub fn parse_hosts_text(content: str) -> Vec<str> {
     let hosts: Vec<str> = []
-    let b = content.as_bytes()
+    let b = std.bytes.of_str(content)
     let line_start = 0u64
     let n = b.len()
     let i = 0u64
@@ -69,14 +69,14 @@ pub fn parse_hosts_text(content: str) -> Vec<str> {
         if i >= n || b[i] == 10u8 || b[i] == 44u8 {
             if i > line_start {
                 let seg = std.bytes.Bytes.new()
-                for j in line_start..i { seg.push(b[j]) }
+                for j in line_start..i { seg.push_byte(b[j]) }
                 let s = try { seg.to_str()? } catch { _ => "" }
                 if normalize_host(s) is .Some(h) {
                     let exists = false
                     for prev in hosts {
                         if prev == h { exists = true }
                     }
-                    if !exists { hosts.push(h) }
+                    if !exists { hosts.push(h.clone()) }
                 }
             }
             if i >= n { break }
@@ -93,7 +93,7 @@ pub fn scan_host(host: str, roots: tls.TrustStore, timeout_sec: u64) -> HostRepo
     let tls_info = inspect_tls(host, roots, timeout_sec)
     let http_info = audit_http(host)
     let elapsed_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
-    evaluate_posture(host.clone(), tls_info, http_info, elapsed_ms)
+    evaluate_posture(host, tls_info, http_info, elapsed_ms)
 }
 
 pub fn scan_hosts(hosts: Vec<str>, roots: tls.TrustStore, cfg: ScanConfig) -> Vec<HostReport> needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, http.Client } {
@@ -112,7 +112,7 @@ pub fn scan_hosts(hosts: Vec<str>, roots: tls.TrustStore, cfg: ScanConfig) -> Ve
         }
         let rows = std.tasks.par_map(batch, { h => scan_host(h, roots, timeout) })
         for r in rows {
-            all.push(r)
+            all.push(r.clone())
         }
         idx = end
         continue()

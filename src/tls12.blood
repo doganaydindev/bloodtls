@@ -1,6 +1,5 @@
 namespace bloodtls
 
-@derive(Clone)
 pub struct Tls12Hello {
     pub version_major: u8
     pub version_minor: u8
@@ -36,30 +35,30 @@ pub fn tls_version_label(major: u8, minor: u8) -> str {
 }
 
 fn push_u16_be(mut out: std.bytes.Bytes, v: u16) {
-    out.push(((v >> 8u16) & 0xFFu16) as u8)
-    out.push((v & 0xFFu16) as u8)
+    out.push_byte(((v >> 8u16) & 0xFFu16).to_u8())
+    out.push_byte((v & 0xFFu16).to_u8())
 }
 
 fn push_u24_be(mut out: std.bytes.Bytes, v: u64) {
-    out.push(((v >> 16u64) & 0xFFu64) as u8)
-    out.push(((v >> 8u64) & 0xFFu64) as u8)
-    out.push((v & 0xFFu64) as u8)
+    out.push_byte(((v >> 16u64) & 0xFFu64).to_u8())
+    out.push_byte(((v >> 8u64) & 0xFFu64).to_u8())
+    out.push_byte((v & 0xFFu64).to_u8())
 }
 
 /// Builds a minimal RFC 5246 TLS 1.2 ClientHello with SNI and modern ECDHE cipher suites.
 pub fn build_tls12_client_hello(host: str, random32: [u8; 32]) -> std.bytes.Bytes {
-    let host_bytes = host.as_bytes()
+    let host_bytes = std.bytes.of_str(host)
     let host_len = host_bytes.len()
 
     let exts = std.bytes.Bytes.new()
     if host_len > 0 && host_len <= 253 {
         push_u16_be(mut exts, 0x0000u16)
-        push_u16_be(mut exts, (host_len + 5u64) as u16)
-        push_u16_be(mut exts, (host_len + 3u64) as u16)
-        exts.push(0x00u8)
-        push_u16_be(mut exts, host_len as u16)
+        push_u16_be(mut exts, (host_len + 5u64).to_u16())
+        push_u16_be(mut exts, (host_len + 3u64).to_u16())
+        exts.push_byte(0x00u8)
+        push_u16_be(mut exts, host_len.to_u16())
         for i in 0..host_len {
-            exts.push(host_bytes[i])
+            exts.push_byte(host_bytes[i])
         }
     }
     push_u16_be(mut exts, 0x000Au16)
@@ -71,8 +70,8 @@ pub fn build_tls12_client_hello(host: str, random32: [u8; 32]) -> std.bytes.Byte
 
     push_u16_be(mut exts, 0x000Bu16)
     push_u16_be(mut exts, 2u16)
-    exts.push(1u8)
-    exts.push(0u8)
+    exts.push_byte(1u8)
+    exts.push_byte(0u8)
 
     push_u16_be(mut exts, 0x000Du16)
     push_u16_be(mut exts, 14u16)
@@ -85,12 +84,12 @@ pub fn build_tls12_client_hello(host: str, random32: [u8; 32]) -> std.bytes.Byte
     push_u16_be(mut exts, 0x0501u16)
 
     let body = std.bytes.Bytes.new()
-    body.push(0x03u8)
-    body.push(0x03u8)
+    body.push_byte(0x03u8)
+    body.push_byte(0x03u8)
     for i in 0..32u64 {
-        body.push(random32[i])
+        body.push_byte(random32[i])
     }
-    body.push(0x00u8)
+    body.push_byte(0x00u8)
     push_u16_be(mut body, 16u16)
     push_u16_be(mut body, 0xC02Bu16)
     push_u16_be(mut body, 0xC02Fu16)
@@ -100,27 +99,21 @@ pub fn build_tls12_client_hello(host: str, random32: [u8; 32]) -> std.bytes.Byte
     push_u16_be(mut body, 0xCCA9u16)
     push_u16_be(mut body, 0x009Cu16)
     push_u16_be(mut body, 0x009Du16)
-    body.push(0x01u8)
-    body.push(0x00u8)
-    push_u16_be(mut body, exts.len() as u16)
-    let ext_view = exts.view_of()
-    for i in 0..ext_view.len() {
-        body.push(ext_view[i])
-    }
+    body.push_byte(0x01u8)
+    body.push_byte(0x00u8)
+    push_u16_be(mut body, exts.len().to_u16())
+    body.push_bytes(exts.view_of())
 
     let out = std.bytes.Bytes.new()
     let hs_len = body.len()
     let rec_len = hs_len + 4u64
-    out.push(0x16u8)
-    out.push(0x03u8)
-    out.push(0x01u8)
-    push_u16_be(mut out, rec_len as u16)
-    out.push(0x01u8)
+    out.push_byte(0x16u8)
+    out.push_byte(0x03u8)
+    out.push_byte(0x01u8)
+    push_u16_be(mut out, rec_len.to_u16())
+    out.push_byte(0x01u8)
     push_u24_be(mut out, hs_len)
-    let body_view = body.view_of()
-    for i in 0..body_view.len() {
-        out.push(body_view[i])
-    }
+    out.push_bytes(body.view_of())
     out
 }
 
@@ -147,13 +140,13 @@ pub fn parse_tls12_server_hello(buf: [u8]) -> Result<Tls12Hello, str> {
     }
     let major = buf[9]
     let minor = buf[10]
-    let sid_len = buf[43] as u64
+    let sid_len = buf[43].to_u64()
     let cipher_off = 44u64 + sid_len
     if cipher_off + 2u64 > buf.len() {
         return .Err("ServerHello session_id out of bounds")
     }
-    let hi = buf[cipher_off] as u16
-    let lo = buf[cipher_off + 1u64] as u16
+    let hi = buf[cipher_off].to_u16()
+    let lo = buf[cipher_off + 1u64].to_u16()
     let cipher_id = (hi << 8u16) | lo
     .Ok(Tls12Hello {
         version_major: major,
@@ -168,7 +161,7 @@ pub fn probe_tls12(host: str, ip: std.sys.Ipv4Addr, timeout_sec: u64, seed: [u8;
     let fd = try {
         std.sys.Net.connect(
             std.sys.SocketAddr.v4(ip, 443u16),
-            .Some(std.os.Timespec { sec: timeout_sec as i64, nsec: 0 }),
+            .Some(std.os.Timespec { sec: timeout_sec.to_i64(), nsec: 0 }),
         )?
     } catch { e => return .Err("connect: ${e.kind}") }
 

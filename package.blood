@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.26"
     entry: "bloodtls.main"
-    src: ["src"]
+    src: "src"
     deps: [
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }

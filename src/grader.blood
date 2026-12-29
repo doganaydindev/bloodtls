@@ -112,11 +112,11 @@ pub fn evaluate_posture(host: str, tls: TlsInfo, http: HttpInfo, elapsed_ms: f64
     let grade = score_to_grade(score, force_f)
 
     HostReport {
-        host: host,
+        host: host.clone(),
         grade: grade,
         score: score,
-        tls: tls,
-        http: http,
+        tls: tls.clone(),
+        http: http.clone(),
         findings: findings,
         elapsed_ms: elapsed_ms,
     }

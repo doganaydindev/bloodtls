@@ -1,40 +1,40 @@
 namespace bloodtls
 
 pub fn json_escape(s: str) -> str {
-    let b = s.as_bytes()
+    let b = std.bytes.of_str(s)
     let out = std.bytes.Bytes.new()
     for i in 0..b.len() {
         let c = b[i]
         if c == 34u8 {
-            out.push(92u8); out.push(34u8)
+            out.push_byte(92u8); out.push_byte(34u8)
         } else if c == 92u8 {
-            out.push(92u8); out.push(92u8)
+            out.push_byte(92u8); out.push_byte(92u8)
         } else if c == 10u8 {
-            out.push(92u8); out.push(110u8)
+            out.push_byte(92u8); out.push_byte(110u8)
         } else if c == 13u8 {
-            out.push(92u8); out.push(114u8)
+            out.push_byte(92u8); out.push_byte(114u8)
         } else if c == 9u8 {
-            out.push(92u8); out.push(116u8)
+            out.push_byte(92u8); out.push_byte(116u8)
         } else if c < 32u8 {
-            out.push(32u8)
+            out.push_byte(32u8)
         } else {
-            out.push(c)
+            out.push_byte(c)
         }
     }
     try { out.to_str()? } catch { _ => "" }
 }
 
 fn round_ms(ms: f64) -> i64 {
-    (ms + 0.5) as i64
+    (ms + 0.5).to_i64()
 }
 
 fn pad_right(s: str, width: u64) -> str {
-    let len = s.as_bytes().len()
+    let b = std.bytes.of_str(s)
+    let len = b.len()
     if len >= width { return s.clone() }
     let out = std.bytes.Bytes.new()
-    let b = s.as_bytes()
-    for i in 0..len { out.push(b[i]) }
-    for _ in len..width { out.push(32u8) }
+    for i in 0..len { out.push_byte(b[i]) }
+    for _ in len..width { out.push_byte(32u8) }
     try { out.to_str()? } catch { _ => s.clone() }
 }
 
@@ -53,14 +53,13 @@ fn grade_ansi(grade: str, color: bool) -> str {
 }
 
 pub fn render_table(reports: Vec<HostReport>, total_ms: f64, color: bool) -> str {
-    let out = ""
-    let hdr = if color {
-        "\x1b[1;37mGRADE  HOST                        TLS            CERT    HTTP          MISSING HEADERS\x1b[0m\n"
+    let out = std.bytes.Bytes.new()
+    if color {
+        out.push_str("\x1b[1;37mGRADE  HOST                        TLS            CERT    HTTP          MISSING HEADERS\x1b[0m\n")
     } else {
-        "GRADE  HOST                        TLS            CERT    HTTP          MISSING HEADERS\n"
+        out.push_str("GRADE  HOST                        TLS            CERT    HTTP          MISSING HEADERS\n")
     }
-    out = out + hdr
-    out = out + "-----  --------------------------  -------------  ------  ------------  -------------------------------\n"
+    out.push_str("-----  --------------------------  -------------  ------  ------------  -------------------------------\n")
 
     for r in reports {
         let g = grade_ansi(r.grade, color)
@@ -71,98 +70,106 @@ pub fn render_table(reports: Vec<HostReport>, total_ms: f64, color: bool) -> str
         let http_str = if r.http.ok { "${r.http.status} (${round_ms(r.http.latency_ms)}ms)" } else { "ERR" }
         let http_col = pad_right(http_str, 12u64)
 
-        let miss = ""
+        let miss_buf = std.bytes.Bytes.new()
         if !r.http.ok {
-            miss = if r.tls.error.len() > 0 { r.tls.error.clone() } else { r.http.error.clone() }
+            if r.tls.error.len() > 0 { miss_buf.push_str(r.tls.error) } else { miss_buf.push_str(r.http.error) }
         } else if r.http.missing.len() == 0 {
-            miss = "none"
+            miss_buf.push_str("none")
         } else {
             let first = true
             for m in r.http.missing {
-                if !first { miss = miss + ", " }
-                miss = miss + m.label
+                if !first { miss_buf.push_str(", ") }
+                miss_buf.push_str(m.label)
                 first = false
             }
         }
-        out = out + "${g}   ${host_col}  ${tls_col}  ${cert_col}  ${http_col}  ${miss}\n"
+        let miss = try { miss_buf.to_str()? } catch { _ => "" }
+        out.push_str("${g}   ${host_col}  ${tls_col}  ${cert_col}  ${http_col}  ${miss}\n")
         if r.tls.version == TlsVersion.Tls13 {
-            out = out + "       cipher=${r.tls.suite} group=${r.tls.group} alpn=${r.tls.alpn} chain=${r.tls.chain_len} score=${r.score}/100\n"
+            out.push_str("       cipher=${r.tls.suite} group=${r.tls.group} alpn=${r.tls.alpn} chain=${r.tls.chain_len} score=${r.score}/100\n")
         } else if r.tls.version == TlsVersion.Tls12Only || r.tls.version == TlsVersion.LegacyTls {
-            out = out + "       cipher=${r.tls.suite} (TLS 1.3 not supported) score=${r.score}/100\n"
+            out.push_str("       cipher=${r.tls.suite} (TLS 1.3 not supported) score=${r.score}/100\n")
         } else {
-            out = out + "       error=${r.tls.error} score=${r.score}/100\n"
+            out.push_str("       error=${r.tls.error} score=${r.score}/100\n")
         }
     }
-    out = out + "\nScanned ${reports.len()} host(s) in ${round_ms(total_ms)} ms\n"
-    out
+    out.push_str("\nScanned ${reports.len()} host(s) in ${round_ms(total_ms)} ms\n")
+    try { out.to_str()? } catch { _ => "" }
 }
 
 pub fn render_json(reports: Vec<HostReport>, total_ms: f64) -> str {
-    let out = "{\n  \"tool\": \"bloodtls\",\n  \"version\": \"0.1.0\",\n  \"total_ms\": ${round_ms(total_ms)},\n  \"hosts\": [\n"
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\n  \"tool\": \"bloodtls\",\n  \"version\": \"0.1.0\",\n  \"total_ms\": ${round_ms(total_ms)},\n  \"hosts\": [\n")
     for i in 0..reports.len() {
         let r = reports[i]
         let comma = if i + 1u64 < reports.len() { "," } else { "" }
-        let miss_json = "["
+
+        let miss_buf = std.bytes.Bytes.new()
+        miss_buf.push_str("[")
         for j in 0..r.http.missing.len() {
             let mc = if j + 1u64 < r.http.missing.len() { ", " } else { "" }
-            miss_json = miss_json + "\"${(json_escape(r.http.missing[j].label))}\"${mc}"
+            miss_buf.push_str("\"${json_escape(r.http.missing[j].label)}\"${mc}")
         }
-        miss_json = miss_json + "]"
+        miss_buf.push_str("]")
+        let miss_json = try { miss_buf.to_str()? } catch { _ => "[]" }
 
-        let find_json = "["
+        let find_buf = std.bytes.Bytes.new()
+        find_buf.push_str("[")
         for j in 0..r.findings.len() {
             let f = r.findings[j]
             let fc = if j + 1u64 < r.findings.len() { ", " } else { "" }
-            find_json = find_json + "{\"rule_id\":\"${json_escape(f.rule_id)}\",\"severity\":\"${json_escape(f.severity)}\",\"message\":\"${json_escape(f.message)}\",\"tip\":\"${json_escape(f.tip)}\"}${fc}"
+            find_buf.push_str("{\"rule_id\":\"${json_escape(f.rule_id)}\",\"severity\":\"${json_escape(f.severity)}\",\"message\":\"${json_escape(f.message)}\",\"tip\":\"${json_escape(f.tip)}\"}${fc}")
         }
-        find_json = find_json + "]"
+        find_buf.push_str("]")
+        let find_json = try { find_buf.to_str()? } catch { _ => "[]" }
 
         let expiry_json = if r.tls.has_cert_expiry { "${r.tls.cert_days_left}" } else { "null" }
-        out = out + "    {\n"
-        out = out + "      \"host\": \"${json_escape(r.host)}\",\n"
-        out = out + "      \"grade\": \"${json_escape(r.grade)}\",\n"
-        out = out + "      \"score\": ${r.score},\n"
-        out = out + "      \"elapsed_ms\": ${round_ms(r.elapsed_ms)},\n"
-        out = out + "      \"tls\": {\"version\": \"${json_escape(r.tls.version_label)}\", \"suite\": \"${json_escape(r.tls.suite)}\", \"group\": \"${json_escape(r.tls.group)}\", \"alpn\": \"${json_escape(r.tls.alpn)}\", \"chain_len\": ${r.tls.chain_len}, \"cert_days_left\": ${expiry_json}, \"error\": \"${json_escape(r.tls.error)}\"},\n"
-        out = out + "      \"http\": {\"ok\": ${r.http.ok}, \"status\": ${r.http.status}, \"latency_ms\": ${round_ms(r.http.latency_ms)}, \"server\": \"${json_escape(r.http.server)}\", \"hsts_max_age\": ${r.http.hsts_max_age}, \"missing_headers\": ${miss_json}, \"error\": \"${json_escape(r.http.error)}\"},\n"
-        out = out + "      \"findings\": ${find_json}\n"
-        out = out + "    }${comma}\n"
+        out.push_str("    {\n")
+        out.push_str("      \"host\": \"${json_escape(r.host)}\",\n")
+        out.push_str("      \"grade\": \"${json_escape(r.grade)}\",\n")
+        out.push_str("      \"score\": ${r.score},\n")
+        out.push_str("      \"elapsed_ms\": ${round_ms(r.elapsed_ms)},\n")
+        out.push_str("      \"tls\": {\"version\": \"${json_escape(r.tls.version_label)}\", \"suite\": \"${json_escape(r.tls.suite)}\", \"group\": \"${json_escape(r.tls.group)}\", \"alpn\": \"${json_escape(r.tls.alpn)}\", \"chain_len\": ${r.tls.chain_len}, \"cert_days_left\": ${expiry_json}, \"error\": \"${json_escape(r.tls.error)}\"},\n")
+        out.push_str("      \"http\": {\"ok\": ${r.http.ok}, \"status\": ${r.http.status}, \"latency_ms\": ${round_ms(r.http.latency_ms)}, \"server\": \"${json_escape(r.http.server)}\", \"hsts_max_age\": ${r.http.hsts_max_age}, \"missing_headers\": ${miss_json}, \"error\": \"${json_escape(r.http.error)}\"},\n")
+        out.push_str("      \"findings\": ${find_json}\n")
+        out.push_str("    }${comma}\n")
     }
-    out = out + "  ]\n}\n"
-    out
+    out.push_str("  ]\n}\n")
+    try { out.to_str()? } catch { _ => "" }
 }
 
 pub fn render_sarif(reports: Vec<HostReport>) -> str {
-    let out = "{\n  \"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n  \"version\": \"2.1.0\",\n  \"runs\": [\n    {\n      \"tool\": {\n        \"driver\": {\n          \"name\": \"bloodtls\",\n          \"version\": \"0.1.0\",\n          \"informationUri\": \"https://github.com/doganaydin/bloodtls\",\n          \"rules\": [\n"
-    out = out + "            {\"id\": \"BTLS001\", \"shortDescription\": {\"text\": \"TLS 1.3 not supported or legacy TLS protocol\"}},\n"
-    out = out + "            {\"id\": \"BTLS002\", \"shortDescription\": {\"text\": \"TLS handshake failed\"}},\n"
-    out = out + "            {\"id\": \"BTLS003\", \"shortDescription\": {\"text\": \"TLS leaf certificate expired\"}},\n"
-    out = out + "            {\"id\": \"BTLS004\", \"shortDescription\": {\"text\": \"TLS certificate expiring within 14 days\"}},\n"
-    out = out + "            {\"id\": \"BTLS005\", \"shortDescription\": {\"text\": \"TLS certificate expiring within 30 days\"}},\n"
-    out = out + "            {\"id\": \"BTLS006\", \"shortDescription\": {\"text\": \"HTTPS request failed\"}},\n"
-    out = out + "            {\"id\": \"BTLS101\", \"shortDescription\": {\"text\": \"Missing Strict-Transport-Security header\"}},\n"
-    out = out + "            {\"id\": \"BTLS102\", \"shortDescription\": {\"text\": \"Short HSTS max-age\"}},\n"
-    out = out + "            {\"id\": \"BTLS103\", \"shortDescription\": {\"text\": \"Missing Content-Security-Policy header\"}},\n"
-    out = out + "            {\"id\": \"BTLS104\", \"shortDescription\": {\"text\": \"Missing X-Content-Type-Options header\"}},\n"
-    out = out + "            {\"id\": \"BTLS105\", \"shortDescription\": {\"text\": \"Missing X-Frame-Options header\"}},\n"
-    out = out + "            {\"id\": \"BTLS106\", \"shortDescription\": {\"text\": \"Missing Referrer-Policy header\"}},\n"
-    out = out + "            {\"id\": \"BTLS107\", \"shortDescription\": {\"text\": \"Missing Permissions-Policy header\"}}\n"
-    out = out + "          ]\n        }\n      },\n      \"results\": [\n"
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\n  \"$$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n  \"version\": \"2.1.0\",\n  \"runs\": [\n    {\n      \"tool\": {\n        \"driver\": {\n          \"name\": \"bloodtls\",\n          \"version\": \"0.1.0\",\n          \"informationUri\": \"https://github.com/doganaydin/bloodtls\",\n          \"rules\": [\n")
+    out.push_str("            {\"id\": \"BTLS001\", \"shortDescription\": {\"text\": \"TLS 1.3 not supported or legacy TLS protocol\"}},\n")
+    out.push_str("            {\"id\": \"BTLS002\", \"shortDescription\": {\"text\": \"TLS handshake failed\"}},\n")
+    out.push_str("            {\"id\": \"BTLS003\", \"shortDescription\": {\"text\": \"TLS leaf certificate expired\"}},\n")
+    out.push_str("            {\"id\": \"BTLS004\", \"shortDescription\": {\"text\": \"TLS certificate expiring within 14 days\"}},\n")
+    out.push_str("            {\"id\": \"BTLS005\", \"shortDescription\": {\"text\": \"TLS certificate expiring within 30 days\"}},\n")
+    out.push_str("            {\"id\": \"BTLS006\", \"shortDescription\": {\"text\": \"HTTPS request failed\"}},\n")
+    out.push_str("            {\"id\": \"BTLS101\", \"shortDescription\": {\"text\": \"Missing Strict-Transport-Security header\"}},\n")
+    out.push_str("            {\"id\": \"BTLS102\", \"shortDescription\": {\"text\": \"Short HSTS max-age\"}},\n")
+    out.push_str("            {\"id\": \"BTLS103\", \"shortDescription\": {\"text\": \"Missing Content-Security-Policy header\"}},\n")
+    out.push_str("            {\"id\": \"BTLS104\", \"shortDescription\": {\"text\": \"Missing X-Content-Type-Options header\"}},\n")
+    out.push_str("            {\"id\": \"BTLS105\", \"shortDescription\": {\"text\": \"Missing X-Frame-Options header\"}},\n")
+    out.push_str("            {\"id\": \"BTLS106\", \"shortDescription\": {\"text\": \"Missing Referrer-Policy header\"}},\n")
+    out.push_str("            {\"id\": \"BTLS107\", \"shortDescription\": {\"text\": \"Missing Permissions-Policy header\"}}\n")
+    out.push_str("          ]\n        }\n      },\n      \"results\": [\n")
 
     let first = true
     for r in reports {
         for f in r.findings {
-            if !first { out = out + ",\n" }
+            if !first { out.push_str(",\n") }
             first = false
-            out = out + "        {\n"
-            out = out + "          \"ruleId\": \"${json_escape(f.rule_id)}\",\n"
-            out = out + "          \"level\": \"${json_escape(f.severity)}\",\n"
-            out = out + "          \"message\": {\"text\": \"${json_escape(r.host)} (grade ${json_escape(r.grade)}): ${json_escape(f.message)} — ${json_escape(f.tip)}\"},\n"
-            out = out + "          \"locations\": [{\"physicalLocation\": {\"artifactLocation\": {\"uri\": \"https://${json_escape(r.host)}\"}}}]\n"
-            out = out + "        }"
+            out.push_str("        {\n")
+            out.push_str("          \"ruleId\": \"${json_escape(f.rule_id)}\",\n")
+            out.push_str("          \"level\": \"${json_escape(f.severity)}\",\n")
+            out.push_str("          \"message\": {\"text\": \"${json_escape(r.host)} (grade ${json_escape(r.grade)}): ${json_escape(f.message)} — ${json_escape(f.tip)}\"},\n")
+            out.push_str("          \"locations\": [{\"physicalLocation\": {\"artifactLocation\": {\"uri\": \"https://${json_escape(r.host)}\"}}}]\n")
+            out.push_str("        }")
         }
     }
-    if !first { out = out + "\n" }
-    out = out + "      ]\n    }\n  ]\n}\n"
-    out
+    if !first { out.push_str("\n") }
+    out.push_str("      ]\n    }\n  ]\n}\n")
+    try { out.to_str()? } catch { _ => "" }
 }
