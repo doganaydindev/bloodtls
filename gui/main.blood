@@ -1,0 +1,461 @@
+namespace bloodtls_gui
+
+pub enum Msg {
+    InputChanged { text: str }
+    AddHost
+    LoadDemo
+    StartScan
+    ScanStep { index: u64 }
+    SelectHost { index: u64 }
+    ClearAll
+}
+
+pub struct AppState {
+    input_text: str
+    targets: Vec<str>
+    reports: Vec<bloodtls.HostReport>
+    selected: u64
+    scanning: bool
+    scan_index: u64
+    status_msg: str
+}
+
+fn initial_state() -> AppState {
+    AppState {
+        input_text: "",
+        targets: ["example.com", "github.com", "cloudflare.com", "expired.badssl.com"],
+        reports: [],
+        selected: 0u64,
+        scanning: false,
+        scan_index: 0u64,
+        status_msg: "Ready — click Scan All or add hosts",
+    }
+}
+
+fn c_bg() -> ui.Color { ui.Color.from_rgb(0x0B0F17u32, 1.0) }
+fn c_panel() -> ui.Color { ui.Color.from_rgb(0x121826u32, 1.0) }
+fn c_card() -> ui.Color { ui.Color.from_rgb(0x182133u32, 1.0) }
+fn c_border() -> ui.Color { ui.Color.from_rgb(0x263248u32, 1.0) }
+fn c_text() -> ui.Color { ui.Color.from_rgb(0xF1F5F9u32, 1.0) }
+fn c_muted() -> ui.Color { ui.Color.from_rgb(0x94A3B8u32, 1.0) }
+fn c_accent() -> ui.Color { ui.Color.from_rgb(0x38BDF8u32, 1.0) }
+fn c_accent_hover() -> ui.Color { ui.Color.from_rgb(0x0EA5E9u32, 1.0) }
+fn c_btn_bg() -> ui.Color { ui.Color.from_rgb(0x1E293Bu32, 1.0) }
+fn c_btn_hover() -> ui.Color { ui.Color.from_rgb(0x334155u32, 1.0) }
+
+fn grade_color(grade: str) -> ui.Color {
+    if grade == "A+" || grade == "A" { ui.Color.from_rgb(0x10B981u32, 1.0) }
+    else if grade == "B" { ui.Color.from_rgb(0x06B6D4u32, 1.0) }
+    else if grade == "C" || grade == "D" { ui.Color.from_rgb(0xF59E0Bu32, 1.0) }
+    else { ui.Color.from_rgb(0xEF4444u32, 1.0) }
+}
+
+fn grade_bg(grade: str) -> ui.Color {
+    ui.Color.with_alpha(grade_color(grade), 0.16)
+}
+
+fn find_report(reports: Vec<bloodtls.HostReport>, host: str) -> Option<bloodtls.HostReport> {
+    for r in reports {
+        if r.host == host { return .Some(r.clone()) }
+    }
+    .None
+}
+
+fn draw_kv_row(mut v: ui.View<Msg>, key: str, label: str, val: str, st_label: ui.StyleId, st_val: ui.StyleId) {
+    v.row(key, ui.Box { gap: 12.0, align: ui.Align.Center, justify: ui.Justify.SpaceBetween }) { mut v =>
+        v.text("k", label, st_label)
+        v.text("v", val, st_val)
+    }
+}
+
+fn draw_detail(s: AppState, mut v: ui.View<Msg>) {
+    let st_panel = v.style(ui.Style {
+        bg: .Some(c_panel()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        radius: 12.0,
+        pad: ui.Insets.all(18.0),
+    })
+    let st_card = v.style(ui.Style {
+        bg: .Some(c_card()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        radius: 10.0,
+        pad: ui.Insets.all(14.0),
+    })
+    let st_title = v.style(ui.Style {
+        color: .Some(c_text()),
+        font: ui.Font { size_pt: 20.0 },
+    })
+    let st_sec = v.style(ui.Style {
+        color: .Some(c_accent()),
+        font: ui.Font { size_pt: 13.0 },
+    })
+    let st_label = v.style(ui.Style {
+        color: .Some(c_muted()),
+        font: ui.Font { size_pt: 13.0 },
+    })
+    let st_val = v.style(ui.Style {
+        color: .Some(c_text()),
+        font: ui.Font { size_pt: 13.0 },
+    })
+    let st_tip = v.style(ui.Style {
+        color: .Some(c_muted()),
+        font: ui.Font { size_pt: 12.0 },
+    })
+
+    v.scroll("detail_scroll", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, style: st_panel }) { mut v =>
+        if s.targets.len() == 0 {
+            v.text("empty_targets", "Add a host above or click Load Demo to begin auditing.", st_label)
+            return
+        }
+        let idx = if s.selected < s.targets.len() { s.selected } else { 0u64 }
+        let host = s.targets[idx]
+        match find_report(s.reports, host) {
+            .None => {
+                v.col("pending_col", ui.Box { gap: 8.0 }) { mut v =>
+                    v.text("h_name", host, st_title)
+                    let msg = if s.scanning { "Waiting for scan..." } else { "Not scanned yet — click Scan All." }
+                    v.text("h_wait", msg, st_label)
+                }
+            },
+            .Some(rep) => {
+                let st_badge = v.style(ui.Style {
+                    bg: .Some(grade_bg(rep.grade)),
+                    border: .Some(grade_color(rep.grade)),
+                    border_w: 1.5,
+                    radius: 10.0,
+                    pad: ui.Insets.xy(14.0, 6.0),
+                    color: .Some(grade_color(rep.grade)),
+                    font: ui.Font { size_pt: 22.0 },
+                })
+                let expiry_text = if rep.tls.has_cert_expiry {
+                    "${rep.tls.cert_days_left} days remaining"
+                } else {
+                    "Unavailable (TLS 1.3 handshake required)"
+                }
+                let expiry_color = if !rep.tls.has_cert_expiry {
+                    c_muted()
+                } else if rep.tls.cert_days_left < 14 {
+                    ui.Color.from_rgb(0xEF4444u32, 1.0)
+                } else if rep.tls.cert_days_left < 30 {
+                    ui.Color.from_rgb(0xF59E0Bu32, 1.0)
+                } else {
+                    ui.Color.from_rgb(0x10B981u32, 1.0)
+                }
+                let st_expiry = v.style(ui.Style {
+                    color: .Some(expiry_color),
+                    font: ui.Font { size_pt: 13.0 },
+                })
+
+                v.col("rep_col", ui.Box { gap: 14.0 }) { mut v =>
+                    v.row("rep_hdr", ui.Box { gap: 14.0, align: ui.Align.Center, justify: ui.Justify.SpaceBetween }) { mut v =>
+                        v.col("rep_title_col", ui.Box { gap: 4.0 }) { mut v =>
+                            v.text("rep_host", rep.host, st_title)
+                            v.text("rep_sub", "Score: ${rep.score}/100  •  Elapsed: ${(rep.elapsed_ms + 0.5).to_i64()} ms", st_label)
+                        }
+                        v.text("rep_grade", rep.grade, st_badge)
+                    }
+
+                    // TLS Posture Card
+                    v.col("tls_card", ui.Box { gap: 8.0, style: st_card }) { mut v =>
+                        v.text("tls_hdr", "TLS POSTURE", st_sec)
+                        draw_kv_row(mut v, "kv_ver", "Protocol", rep.tls.version_label, st_label, st_val)
+                        draw_kv_row(mut v, "kv_suite", "Cipher Suite", rep.tls.suite, st_label, st_val)
+                        draw_kv_row(mut v, "kv_group", "Key Exchange Group", rep.tls.group, st_label, st_val)
+                        draw_kv_row(mut v, "kv_alpn", "ALPN", rep.tls.alpn, st_label, st_val)
+                        draw_kv_row(mut v, "kv_chain", "Certificate Chain", "${rep.tls.chain_len} cert(s)", st_label, st_val)
+                        draw_kv_row(mut v, "kv_exp", "Leaf Certificate Expiry", expiry_text, st_label, st_expiry)
+                        if rep.tls.error.len() > 0 {
+                            v.text("tls_err", "Note: ${rep.tls.error}", st_tip)
+                        }
+                    }
+
+                    // HTTP Posture Card
+                    v.col("http_card", ui.Box { gap: 8.0, style: st_card }) { mut v =>
+                        v.text("http_hdr", "HTTP SECURITY POSTURE", st_sec)
+                        let status_s = if rep.http.ok { "${rep.http.status}" } else { "Failed" }
+                        let lat_s = "${(rep.http.latency_ms + 0.5).to_i64()} ms"
+                        let hsts_s = if rep.http.hsts_max_age >= 0 { "${rep.http.hsts_max_age}s" } else { "missing" }
+                        draw_kv_row(mut v, "kv_st", "HTTP Status", status_s, st_label, st_val)
+                        draw_kv_row(mut v, "kv_lat", "Response Latency", lat_s, st_label, st_val)
+                        draw_kv_row(mut v, "kv_srv", "Server Header", rep.http.server, st_label, st_val)
+                        draw_kv_row(mut v, "kv_hsts", "HSTS max-age", hsts_s, st_label, st_val)
+                        if rep.http.error.len() > 0 {
+                            v.text("http_err", "Error: ${rep.http.error}", st_tip)
+                        }
+                    }
+
+                    // Findings & Fix Tips
+                    v.col("find_card", ui.Box { gap: 10.0, style: st_card }) { mut v =>
+                        v.text("find_hdr", "FINDINGS & REMEDIATION (${rep.findings.len()})", st_sec)
+                        if rep.findings.len() == 0 {
+                            v.text("no_find", "All checked TLS & HTTP security controls passed.", st_expiry)
+                        } else {
+                            for i in 0..rep.findings.len() {
+                                let f = rep.findings[i]
+                                let sev_col = if f.severity == "error" {
+                                    ui.Color.from_rgb(0xEF4444u32, 1.0)
+                                } else if f.severity == "warning" {
+                                    ui.Color.from_rgb(0xF59E0Bu32, 1.0)
+                                } else {
+                                    ui.Color.from_rgb(0x38BDF8u32, 1.0)
+                                }
+                                let st_rule = v.style(ui.Style {
+                                    color: .Some(sev_col),
+                                    font: ui.Font { size_pt: 12.0 },
+                                })
+                                v.col_ix(i, ui.Box { gap: 3.0 }) { mut v =>
+                                    v.text("f_msg", "[${f.rule_id}] ${f.message}", st_rule)
+                                    v.text("f_tip", "Fix: ${f.tip}", st_tip)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    }
+}
+
+fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let st_root = v.style(ui.Style {
+        bg: .Some(c_bg()),
+        pad: ui.Insets.all(18.0),
+    })
+    let st_brand = v.style(ui.Style {
+        color: .Some(c_text()),
+        font: ui.Font { size_pt: 22.0 },
+    })
+    let st_sub = v.style(ui.Style {
+        color: .Some(c_muted()),
+        font: ui.Font { size_pt: 12.0 },
+    })
+    let st_pill = v.style(ui.Style {
+        bg: .Some(c_card()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        radius: 99.0,
+        pad: ui.Insets.xy(12.0, 5.0),
+        color: .Some(c_accent()),
+        font: ui.Font { size_pt: 12.0 },
+    })
+    let st_field = v.style(ui.Style {
+        bg: .Some(c_panel()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.xy(12.0, 7.0),
+        color: .Some(c_text()),
+        font: ui.Font { size_pt: 13.0 },
+    })
+    let st_btn_primary = v.style(ui.Style {
+        bg: .Some(c_accent()),
+        hover_bg: .Some(c_accent_hover()),
+        radius: 8.0,
+        pad: ui.Insets.xy(14.0, 8.0),
+        color: .Some(ui.Color.from_rgb(0x0B0F17u32, 1.0)),
+        font: ui.Font { size_pt: 13.0 },
+    })
+    let st_btn_sec = v.style(ui.Style {
+        bg: .Some(c_btn_bg()),
+        hover_bg: .Some(c_btn_hover()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        radius: 8.0,
+        pad: ui.Insets.xy(12.0, 8.0),
+        color: .Some(c_text()),
+        font: ui.Font { size_pt: 13.0 },
+    })
+    let st_sidebar = v.style(ui.Style {
+        bg: .Some(c_panel()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        radius: 12.0,
+        pad: ui.Insets.all(10.0),
+    })
+    let st_bar_bg = v.style(ui.Style {
+        bg: .Some(c_card()),
+        radius: 4.0,
+    })
+    let st_bar_fg = v.style(ui.Style {
+        bg: .Some(c_accent()),
+        radius: 4.0,
+    })
+
+    v.col("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, gap: 14.0, style: st_root }) { mut v =>
+        // Top header bar
+        v.row("topbar", ui.Box { gap: 12.0, align: ui.Align.Center, justify: ui.Justify.SpaceBetween }) { mut v =>
+            v.col("brand_col", ui.Box { gap: 2.0 }) { mut v =>
+                v.text("brand", "BLOODTLS", st_brand)
+                v.text("subtitle", "Native TLS 1.3 & HTTP Security Posture Auditor  •  Blood 0.0.26", st_sub)
+            }
+            v.text("status_pill", s.status_msg, st_pill)
+        }
+
+        // Input & action toolbar
+        v.row("toolbar", ui.Box { gap: 10.0, align: ui.Align.Center }) { mut v =>
+            v.field(
+                "host_input",
+                "Add host (e.g. stripe.com, badssl.com)",
+                s.input_text,
+                ui.FieldSpec { w: ui.Sizing.Fill, h: ui.Sizing.Fixed { pt: 36.0 }, style: st_field },
+                { move t => Msg.InputChanged { text: move t } },
+            )
+            v.button_styled("btn_add", "+ Add", st_btn_sec, Msg.AddHost)
+            let scan_lbl = if s.scanning { "Scanning..." } else { "Scan All" }
+            v.button_styled("btn_scan", scan_lbl, st_btn_primary, Msg.StartScan)
+            v.button_styled("btn_demo", "Demo Hosts", st_btn_sec, Msg.LoadDemo)
+            v.button_styled("btn_clear", "Clear", st_btn_sec, Msg.ClearAll)
+        }
+
+        // Progress bar when scanning or after scan
+        if s.targets.len() > 0 {
+            let done = s.reports.len()
+            let total = s.targets.len()
+            let frac = if total > 0u64 { (done.to_f64() / total.to_f64()).to_f32() } else { 0.0 }
+            let fill_w = frac * 1080.0
+            v.stack("prog_wrap", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fixed { pt: 6.0 }, style: st_bar_bg }) { mut v =>
+                v.rect("prog_fill", ui.Box { w: ui.Sizing.Fixed { pt: fill_w }, h: ui.Sizing.Fixed { pt: 6.0 }, style: st_bar_fg })
+            }
+        }
+
+        // Split pane: Host list (left) + Detail inspector (right)
+        v.row("main_split", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, gap: 14.0 }) { mut v =>
+            v.scroll("host_list", ui.Box { w: ui.Sizing.Fixed { pt: 340.0 }, h: ui.Sizing.Fill, gap: 6.0, style: st_sidebar }) { mut v =>
+                for i in 0..s.targets.len() {
+                    let h = s.targets[i]
+                    let is_sel = i == s.selected
+                    let rep_opt = find_report(s.reports, h)
+                    let row_bg = if is_sel { c_card() } else { c_panel() }
+                    let row_border = if is_sel { c_accent() } else { c_border() }
+                    let st_row = v.style(ui.Style {
+                        bg: .Some(row_bg),
+                        hover_bg: .Some(c_card()),
+                        border: .Some(row_border),
+                        border_w: 1.0,
+                        radius: 8.0,
+                        pad: ui.Insets.xy(10.0, 8.0),
+                    })
+                    let st_h = v.style(ui.Style {
+                        color: .Some(c_text()),
+                        font: ui.Font { size_pt: 13.0 },
+                    })
+                    v.row_ix(i, ui.Box { gap: 10.0, align: ui.Align.Center, justify: ui.Justify.SpaceBetween, style: st_row }) { mut v =>
+                        v.on_click(Msg.SelectHost { index: i })
+                        v.col("h_meta", ui.Box { gap: 2.0 }) { mut v =>
+                            v.text("h_txt", h, st_h)
+                            let meta = match rep_opt {
+                                .Some(r) => {
+                                    let exp = if r.tls.has_cert_expiry { "${r.tls.cert_days_left}d" } else { "-" }
+                                    "${r.tls.version_label}  •  cert ${exp}"
+                                },
+                                .None => if s.scanning && i == s.scan_index { "Scanning now..." } else { "Pending" },
+                            }
+                            v.text("h_sub", meta, st_sub)
+                        }
+                        match rep_opt {
+                            .Some(r) => {
+                                let st_g = v.style(ui.Style {
+                                    bg: .Some(grade_bg(r.grade)),
+                                    border: .Some(grade_color(r.grade)),
+                                    border_w: 1.0,
+                                    radius: 6.0,
+                                    pad: ui.Insets.xy(8.0, 3.0),
+                                    color: .Some(grade_color(r.grade)),
+                                    font: ui.Font { size_pt: 13.0 },
+                                })
+                                v.text("g_badge", r.grade, st_g)
+                            },
+                            .None => {
+                                v.text("g_wait", "..", st_sub)
+                            },
+                        }
+                    }
+                }
+            }
+            draw_detail(s, mut v)
+        }
+    }
+}
+
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>, roots: tls.TrustStore) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, http.Client } {
+    match move msg {
+        Msg.InputChanged { text } => {
+            s.input_text = text
+        },
+        Msg.AddHost => {
+            let parsed = bloodtls.parse_hosts_text(s.input_text)
+            for h in parsed {
+                let exists = false
+                for prev in s.targets {
+                    if prev == h { exists = true }
+                }
+                if !exists { s.targets.push(h.clone()) }
+            }
+            s.input_text = ""
+            s.status_msg = "${s.targets.len()} target(s) queued"
+        },
+        Msg.LoadDemo => {
+            s.targets = ["example.com", "github.com", "cloudflare.com", "expired.badssl.com"]
+            s.reports = []
+            s.selected = 0u64
+            s.scanning = false
+            s.status_msg = "Loaded 4 demo hosts"
+        },
+        Msg.ClearAll => {
+            s.targets = []
+            s.reports = []
+            s.selected = 0u64
+            s.scanning = false
+            s.status_msg = "Cleared"
+        },
+        Msg.SelectHost { index } => {
+            s.selected = index
+        },
+        Msg.StartScan => {
+            if s.targets.len() == 0 {
+                s.status_msg = "No hosts to scan"
+                return
+            }
+            s.reports = []
+            s.scanning = true
+            s.scan_index = 0u64
+            s.status_msg = "Scanning 1/${s.targets.len()}..."
+            cmds.send(Msg.ScanStep { index: 0u64 })
+        },
+        Msg.ScanStep { index } => {
+            if !s.scanning || index >= s.targets.len() {
+                s.scanning = false
+                s.status_msg = "Done — scanned ${s.reports.len()} host(s)"
+                return
+            }
+            let host = s.targets[index].clone()
+            let rep = bloodtls.scan_host(host, roots, 8u64)
+            s.reports.push(rep)
+            let next = index + 1u64
+            s.scan_index = next
+            if next < s.targets.len() {
+                s.status_msg = "Scanning ${next + 1u64}/${s.targets.len()}..."
+                cmds.send(Msg.ScanStep { index: next })
+            } else {
+                s.scanning = false
+                s.status_msg = "Done — scanned ${s.reports.len()} host(s)"
+            }
+        },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.ClientFetch(http.ClientFetchConfig {}), http.DnsLookup, ui.WindowHost } {
+        let roots = try { tls.TrustStore.system()? } catch { _ => return 1u8 }
+        ui.app.run(
+            "BloodTLS — Native TLS & HTTP Posture Auditor",
+            1120.0,
+            720.0,
+            initial_state(),
+            draw,
+            { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, roots) },
+        )
+    }
+}
