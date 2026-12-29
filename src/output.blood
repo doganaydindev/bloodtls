@@ -52,7 +52,7 @@ fn grade_ansi(grade: str, color: bool) -> str {
     }
 }
 
-pub fn render_table(reports: Vec<HostReport>, total_ms: f64, color: bool) -> str {
+pub fn render_table(reports: Vec<HostReport>, total_ms: f64, color: bool, show_timings: bool = false) -> str {
     let out = std.bytes.Bytes.new()
     if color {
         out.push_str("\x1b[1;37mGRADE  HOST                        TLS            CERT    HTTP          MISSING HEADERS\x1b[0m\n")
@@ -91,6 +91,10 @@ pub fn render_table(reports: Vec<HostReport>, total_ms: f64, color: bool) -> str
             out.push_str("       cipher=${r.tls.suite} (TLS 1.3 not supported) score=${r.score}/100\n")
         } else {
             out.push_str("       error=${r.tls.error} score=${r.score}/100\n")
+        }
+        if show_timings {
+            let t = r.timings
+            out.push_str("       timings: dns=${round_ms(t.dns_ms)}ms tcp=${round_ms(t.tcp_ms)}ms tls13=${round_ms(t.tls13_ms)}ms tls12=${round_ms(t.tls12_ms)}ms http=${round_ms(t.http_ms)}ms total=${round_ms(r.elapsed_ms)}ms\n")
         }
     }
     out.push_str("\nScanned ${reports.len()} host(s) in ${round_ms(total_ms)} ms\n")

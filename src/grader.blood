@@ -119,5 +119,6 @@ pub fn evaluate_posture(host: str, tls: TlsInfo, http: HttpInfo, elapsed_ms: f64
         http: http.clone(),
         findings: findings,
         elapsed_ms: elapsed_ms,
+        timings: PhaseTimings { dns_ms: 0.0, tcp_ms: 0.0, tls13_ms: 0.0, tls12_ms: 0.0, http_ms: 0.0 },
     }
 }

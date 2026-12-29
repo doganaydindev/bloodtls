@@ -51,6 +51,15 @@ pub struct Finding {
     pub tip: str
 }
 
+@derive(Copy, std.Json)
+pub struct PhaseTimings {
+    pub dns_ms: f64
+    pub tcp_ms: f64
+    pub tls13_ms: f64
+    pub tls12_ms: f64
+    pub http_ms: f64
+}
+
 @derive(std.Json)
 pub struct HostReport {
     pub host: str
@@ -60,6 +69,7 @@ pub struct HostReport {
     pub http: HttpInfo
     pub findings: Vec<Finding>
     pub elapsed_ms: f64
+    pub timings: PhaseTimings
 }
 
 @derive(Copy)

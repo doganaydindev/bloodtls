@@ -71,33 +71,29 @@ fn failed_tls(err: str) -> TlsInfo {
     }
 }
 
-pub fn inspect_tls(host: str, roots: tls.TrustStore, timeout_sec: u64) -> TlsInfo needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let ips = try { std.sys.Dns.resolve(host)? } catch { _ => [] }
-    if ips.len() == 0 {
-        return failed_tls("DNS resolution failed")
-    }
-    let ip_opt: Option<std.sys.Ipv4Addr> = .None
-    for s in ips {
-        if ip_opt is .None {
-            let parsed: Option<std.sys.Ipv4Addr> = try { .Some(std.sys.Ipv4Addr.parse(s)?) } catch { _ => .None }
-            if parsed is .Some(v) { ip_opt = .Some(v) }
-        }
-    }
-    let ip = match ip_opt {
-        .Some(v) => v,
-        .None => return failed_tls("no IPv4 address (IPv6-only host)"),
-    }
+pub struct TlsProbeResult {
+    pub info: TlsInfo
+    pub tcp_ms: f64
+    pub tls13_ms: f64
+    pub tls12_ms: f64
+}
 
+pub fn inspect_tls_ip(host: str, ip: std.sys.Ipv4Addr, roots: tls.TrustStore, timeout_sec: u64) -> TlsProbeResult needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let t_tcp = std.sys.Clock.now()
     let fd = try {
         std.sys.Net.connect(
             std.sys.SocketAddr.v4(ip, 443u16),
             .Some(std.os.Timespec { sec: timeout_sec.to_i64(), nsec: 0 }),
         )?
-    } catch { e => return failed_tls("TCP connect failed: ${e.kind}") }
+    } catch { e => {
+        let tcp_ms = (std.sys.Clock.now() - t_tcp).to_f64() / 1_000_000.0
+        return TlsProbeResult { info: failed_tls("TCP connect failed: ${e.kind}"), tcp_ms: tcp_ms, tls13_ms: 0.0, tls12_ms: 0.0 }
+    } }
+    let tcp_ms = (std.sys.Clock.now() - t_tcp).to_f64() / 1_000_000.0
 
     let name = try { tls.ServerName.parse(host)? } catch { _ => {
         std.sys.Net.close_quiet(move fd)
-        return failed_tls("invalid TLS server name")
+        return TlsProbeResult { info: failed_tls("invalid TLS server name"), tcp_ms: tcp_ms, tls13_ms: 0.0, tls12_ms: 0.0 }
     } }
 
     let seedv = try { std.sys.Random.bytes(32u64)? } catch { _ => [] }
@@ -111,23 +107,30 @@ pub fn inspect_tls(host: str, roots: tls.TrustStore, timeout_sec: u64) -> TlsInf
         roots: roots.clone(),
         alpn: ["h2", "http/1.1"],
     }
+    let t_13 = std.sys.Clock.now()
     let r = handshake_tls13(fd, move cfg, seed, timeout_sec)
+    let tls13_ms = (std.sys.Clock.now() - t_13).to_f64() / 1_000_000.0
     std.sys.Net.close_quiet(move fd)
 
     match r {
         .Ok(p) => {
             let now_sec = std.sys.Clock.wall().ns / 1_000_000_000
             let days = (p.not_after - now_sec) / 86400
-            TlsInfo {
-                version: TlsVersion.Tls13,
-                version_label: "TLS 1.3",
-                suite: p.suite,
-                group: p.group,
-                alpn: p.alpn,
-                chain_len: p.chain_len,
-                cert_days_left: days,
-                has_cert_expiry: true,
-                error: "",
+            TlsProbeResult {
+                info: TlsInfo {
+                    version: TlsVersion.Tls13,
+                    version_label: "TLS 1.3",
+                    suite: p.suite,
+                    group: p.group,
+                    alpn: p.alpn,
+                    chain_len: p.chain_len,
+                    cert_days_left: days,
+                    has_cert_expiry: true,
+                    error: "",
+                },
+                tcp_ms: tcp_ms,
+                tls13_ms: tls13_ms,
+                tls12_ms: 0.0,
             }
         },
         .Err(err13) => {
@@ -136,7 +139,10 @@ pub fn inspect_tls(host: str, roots: tls.TrustStore, timeout_sec: u64) -> TlsInf
             for i in 0..32u64 {
                 if i < seedv2.len() { seed2[i] = seedv2[i] }
             }
-            match probe_tls12(host, ip, timeout_sec, seed2) {
+            let t_12 = std.sys.Clock.now()
+            let r12 = probe_tls12(host, ip, timeout_sec, seed2)
+            let tls12_ms = (std.sys.Clock.now() - t_12).to_f64() / 1_000_000.0
+            let info = match r12 {
                 .Ok(h12) => {
                     let ver = if h12.version_major == 3u8 && h12.version_minor == 3u8 {
                         TlsVersion.Tls12Only
@@ -157,6 +163,25 @@ pub fn inspect_tls(host: str, roots: tls.TrustStore, timeout_sec: u64) -> TlsInf
                 },
                 .Err(_) => failed_tls("TLS 1.3 handshake failed: ${err13}"),
             }
+            TlsProbeResult { info: info, tcp_ms: tcp_ms, tls13_ms: tls13_ms, tls12_ms: tls12_ms }
         },
+    }
+}
+
+pub fn inspect_tls(host: str, roots: tls.TrustStore, timeout_sec: u64) -> TlsInfo needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let ips = try { std.sys.Dns.resolve(host)? } catch { _ => [] }
+    if ips.len() == 0 {
+        return failed_tls("DNS resolution failed")
+    }
+    let ip_opt: Option<std.sys.Ipv4Addr> = .None
+    for s in ips {
+        if ip_opt is .None {
+            let parsed: Option<std.sys.Ipv4Addr> = try { .Some(std.sys.Ipv4Addr.parse(s)?) } catch { _ => .None }
+            if parsed is .Some(v) { ip_opt = .Some(v) }
+        }
+    }
+    match ip_opt {
+        .Some(v) => inspect_tls_ip(host, v, roots, timeout_sec).info,
+        .None => failed_tls("no IPv4 address (IPv6-only host)"),
     }
 }

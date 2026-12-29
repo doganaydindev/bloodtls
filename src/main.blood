@@ -25,6 +25,7 @@ fn usage_text() -> str {
     b.push_str("  --format <FMT>           Output format: table | json | sarif (default: table)\n")
     b.push_str("  --json                   Shorthand for --format json\n")
     b.push_str("  --sarif                  Shorthand for --format sarif\n")
+    b.push_str("  --timings                Show per-phase DNS/TCP/TLS/HTTP timings per host\n")
     b.push_str("  --no-color               Disable ANSI colors in table output\n")
     b.push_str("  -V, --version            Print version\n")
     b.push_str("  -h, --help               Print this help\n\n")
@@ -41,6 +42,7 @@ pub fn main() fails { std.sys.IoError } {
         let file_path = ""
         let format = "table"
         let color = true
+        let show_timings = false
         let concurrency = 8u64
         let timeout_sec = 8u64
 
@@ -54,6 +56,8 @@ pub fn main() fails { std.sys.IoError } {
             } else if a == "-V" || a == "--version" {
                 std.sys.Stdio.write_out("bloodtls 0.1.0 (blood 0.0.26)\n")?
                 return
+            } else if a == "--timings" {
+                show_timings = true
             } else if a == "--no-color" {
                 color = false
             } else if a == "--json" {
@@ -111,7 +115,7 @@ pub fn main() fails { std.sys.IoError } {
         } else if format == "sarif" {
             render_sarif(reports)
         } else {
-            render_table(reports, total_ms, color)
+            render_table(reports, total_ms, color, show_timings)
         }
         std.sys.Stdio.write_out(rendered)?
     }

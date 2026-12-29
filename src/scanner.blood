@@ -88,15 +88,70 @@ pub fn parse_hosts_text(content: str) -> Vec<str> {
     hosts
 }
 
+fn resolve_ipv4(host: str) -> Result<std.sys.Ipv4Addr, str> needs { std.sys.Dns } {
+    let ips = try { std.sys.Dns.resolve(host)? } catch { _ => return .Err("DNS resolution failed") }
+    if ips.len() == 0 { return .Err("DNS resolution failed") }
+    for s in ips {
+        let parsed: Option<std.sys.Ipv4Addr> = try { .Some(std.sys.Ipv4Addr.parse(s)?) } catch { _ => .None }
+        if parsed is .Some(v) { return .Ok(v) }
+    }
+    .Err("no IPv4 address (IPv6-only host)")
+}
+
 pub fn scan_host(host: str, roots: tls.TrustStore, timeout_sec: u64) -> HostReport needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let t0 = std.sys.Clock.now()
-    // TLS probe and HTTP header fetch are independent: run them together.
-    let (tls_info, http_info) = all {
-        inspect_tls(host, roots, timeout_sec),
-        audit_http_tls(host, roots, timeout_sec),
+    let ip_res = resolve_ipv4(host)
+    let dns_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+    match ip_res {
+        .Err(err) => {
+            let elapsed_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+            let tls_fail = TlsInfo {
+                version: TlsVersion.Failed,
+                version_label: "FAILED",
+                suite: "-",
+                group: "-",
+                alpn: "-",
+                chain_len: 0u8,
+                cert_days_left: 0,
+                has_cert_expiry: false,
+                error: err.clone(),
+            }
+            let http_fail = HttpInfo {
+                ok: false,
+                status: 0u16,
+                latency_ms: 0.0,
+                server: "-",
+                hsts_max_age: -1,
+                present_headers: [],
+                missing: [],
+                error: err.clone(),
+            }
+            let rep = evaluate_posture(host, tls_fail, http_fail, elapsed_ms)
+            HostReport {
+                timings: PhaseTimings { dns_ms: dns_ms, tcp_ms: 0.0, tls13_ms: 0.0, tls12_ms: 0.0, http_ms: 0.0 },
+                ..rep
+            }
+        },
+        .Ok(ip) => {
+            // Single shared DNS lookup; TLS probe and HTTP header fetch run concurrently.
+            let (tls_res, http_info) = all {
+                inspect_tls_ip(host, ip, roots, timeout_sec),
+                audit_http_tls_ip(host, ip, roots, timeout_sec),
+            }
+            let elapsed_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+            let rep = evaluate_posture(host, tls_res.info, http_info, elapsed_ms)
+            HostReport {
+                timings: PhaseTimings {
+                    dns_ms: dns_ms,
+                    tcp_ms: tls_res.tcp_ms,
+                    tls13_ms: tls_res.tls13_ms,
+                    tls12_ms: tls_res.tls12_ms,
+                    http_ms: http_info.latency_ms,
+                },
+                ..rep
+            }
+        },
     }
-    let elapsed_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
-    evaluate_posture(host, tls_info, http_info, elapsed_ms)
 }
 
 pub fn scan_hosts(hosts: Vec<str>, roots: tls.TrustStore, cfg: ScanConfig) -> Vec<HostReport> needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random } {

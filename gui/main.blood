@@ -699,7 +699,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>, roots: tls.TrustSt
             } }
             release_child(move launched)
             s.status_msg = "Scanning ${s.targets.len()} host(s) concurrently…"
-            cmds.after(std.time.millis(80), Msg.PollScan)
+            cmds.after(std.time.millis(25), Msg.PollScan)
         },
         Msg.ScanStep { index } => {
             let _ = index
@@ -721,7 +721,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>, roots: tls.TrustSt
                 cleanup_stream(mut s)
             } else {
                 s.status_msg = "Scanning · ${s.reports.len()}/${s.targets.len()} done"
-                cmds.after(std.time.millis(80), Msg.PollScan)
+                cmds.after(std.time.millis(25), Msg.PollScan)
             }
         },
     }
