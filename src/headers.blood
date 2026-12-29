@@ -1,0 +1,141 @@
+namespace bloodtls
+
+/// Parses `max-age=<seconds>` from an HSTS header value; returns -1 if absent/invalid.
+pub fn parse_hsts_max_age(val: str) -> i64 {
+    let b = val.as_bytes()
+    let n = b.len()
+    let i = 0u64
+    loop () {
+        if i + 8u64 > n { return -1 }
+        let c0 = ascii_lower(b[i])
+        let c1 = ascii_lower(b[i + 1u64])
+        let c2 = ascii_lower(b[i + 2u64])
+        let c3 = b[i + 3u64]
+        let c4 = ascii_lower(b[i + 4u64])
+        let c5 = ascii_lower(b[i + 5u64])
+        let c6 = ascii_lower(b[i + 6u64])
+        let c7 = b[i + 7u64]
+        if c0 == 109u8 && c1 == 97u8 && c2 == 120u8 && c3 == 45u8 && c4 == 97u8 && c5 == 103u8 && c6 == 101u8 && c7 == 61u8 {
+            let j = i + 8u64
+            let acc = 0i64
+            let digits = 0u64
+            loop () {
+                if j >= n { break }
+                let ch = b[j]
+                if ch >= 48u8 && ch <= 57u8 {
+                    if digits < 15u64 {
+                        acc = acc * 10 + ((ch - 48u8) as i64)
+                    }
+                    digits = digits + 1u64
+                    j = j + 1u64
+                    continue()
+                }
+                break
+            }
+            if digits > 0u64 { return acc }
+            return -1
+        }
+        i = i + 1u64
+        continue()
+    }
+}
+
+fn ascii_lower(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+pub fn security_header_rules() -> Vec<HeaderIssue> {
+    [
+        HeaderIssue {
+            header: "strict-transport-security",
+            label: "HSTS",
+            rule_id: "BTLS101",
+            severity: "warning",
+            penalty: 15,
+            tip: "Add: Strict-Transport-Security: max-age=31536000; includeSubDomains",
+        },
+        HeaderIssue {
+            header: "content-security-policy",
+            label: "CSP",
+            rule_id: "BTLS103",
+            severity: "warning",
+            penalty: 10,
+            tip: "Add a Content-Security-Policy restricting script-src and default-src",
+        },
+        HeaderIssue {
+            header: "x-content-type-options",
+            label: "X-Content-Type-Options",
+            rule_id: "BTLS104",
+            severity: "warning",
+            penalty: 5,
+            tip: "Add: X-Content-Type-Options: nosniff",
+        },
+        HeaderIssue {
+            header: "x-frame-options",
+            label: "X-Frame-Options",
+            rule_id: "BTLS105",
+            severity: "warning",
+            penalty: 5,
+            tip: "Add: X-Frame-Options: DENY (or CSP frame-ancestors)",
+        },
+        HeaderIssue {
+            header: "referrer-policy",
+            label: "Referrer-Policy",
+            rule_id: "BTLS106",
+            severity: "note",
+            penalty: 3,
+            tip: "Add: Referrer-Policy: strict-origin-when-cross-origin",
+        },
+        HeaderIssue {
+            header: "permissions-policy",
+            label: "Permissions-Policy",
+            rule_id: "BTLS107",
+            severity: "note",
+            penalty: 2,
+            tip: "Add: Permissions-Policy: geolocation=(), microphone=(), camera=()",
+        },
+    ]
+}
+
+pub fn audit_http(host: str) -> HttpInfo needs { http.Client, std.sys.Clock } {
+    let url = "https://${host}"
+    let t0 = std.sys.Clock.now()
+    let resp = try { http.Client.get(url)? } catch { e => {
+        let ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+        return HttpInfo {
+            ok: false,
+            status: 0u16,
+            latency_ms: ms,
+            server: "-",
+            hsts_max_age: -1,
+            present_headers: [],
+            missing: [],
+            error: "${e.describe()}",
+        }
+    } }
+    let ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+    let rules = security_header_rules()
+    let present: Vec<str> = []
+    let missing: Vec<HeaderIssue> = []
+    for r in rules {
+        if resp.headers.contains(r.header) {
+            present.push(r.label.clone())
+        } else {
+            missing.push(r.clone())
+        }
+    }
+    let hsts_val = resp.headers.get("strict-transport-security") ?? ""
+    let hsts_age = if hsts_val.len() > 0 { parse_hsts_max_age(hsts_val) } else { -1 }
+    let server = resp.headers.get("server") ?? "-"
+
+    HttpInfo {
+        ok: true,
+        status: resp.status,
+        latency_ms: ms,
+        server: server,
+        hsts_max_age: hsts_age,
+        present_headers: present,
+        missing: missing,
+        error: "",
+    }
+}

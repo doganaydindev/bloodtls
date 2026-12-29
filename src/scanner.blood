@@ -1,0 +1,121 @@
+namespace bloodtls
+
+fn is_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
+}
+
+/// Normalizes a user-supplied host or URL into a bare hostname.
+/// Returns `.None` for empty strings, comments, or malformed inputs.
+pub fn normalize_host(raw: str) -> Option<str> {
+    let b = raw.as_bytes()
+    let start = 0u64
+    let end = b.len()
+    loop () {
+        if start < end && is_ws(b[start]) {
+            start = start + 1u64
+            continue()
+        }
+        break
+    }
+    loop () {
+        if end > start && is_ws(b[end - 1u64]) {
+            end = end - 1u64
+            continue()
+        }
+        break
+    }
+    if start >= end { return .None }
+    if b[start] == 35u8 { return .None }
+
+    if end - start >= 8u64 && b[start] == 104u8 && b[start+1u64] == 116u8 && b[start+2u64] == 116u8 && b[start+3u64] == 112u8 && b[start+4u64] == 115u8 && b[start+5u64] == 58u8 && b[start+6u64] == 47u8 && b[start+7u64] == 47u8 {
+        start = start + 8u64
+    } else if end - start >= 7u64 && b[start] == 104u8 && b[start+1u64] == 116u8 && b[start+2u64] == 116u8 && b[start+3u64] == 112u8 && b[start+4u64] == 58u8 && b[start+5u64] == 47u8 && b[start+6u64] == 47u8 {
+        start = start + 7u64
+    }
+
+    let cut = start
+    loop () {
+        if cut >= end { break }
+        let ch = b[cut]
+        if ch == 47u8 || ch == 63u8 || ch == 35u8 || ch == 58u8 {
+            break
+        }
+        if is_ws(ch) { return .None }
+        cut = cut + 1u64
+        continue()
+    }
+    if cut <= start { return .None }
+
+    let out = std.bytes.Bytes.new()
+    for i in start..cut {
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push(ch + 32u8)
+        } else {
+            out.push(ch)
+        }
+    }
+    let s = try { out.to_str()? } catch { _ => return .None }
+    .Some(s)
+}
+
+pub fn parse_hosts_text(content: str) -> Vec<str> {
+    let hosts: Vec<str> = []
+    let b = content.as_bytes()
+    let line_start = 0u64
+    let n = b.len()
+    let i = 0u64
+    loop () {
+        if i >= n || b[i] == 10u8 || b[i] == 44u8 {
+            if i > line_start {
+                let seg = std.bytes.Bytes.new()
+                for j in line_start..i { seg.push(b[j]) }
+                let s = try { seg.to_str()? } catch { _ => "" }
+                if normalize_host(s) is .Some(h) {
+                    let exists = false
+                    for prev in hosts {
+                        if prev == h { exists = true }
+                    }
+                    if !exists { hosts.push(h) }
+                }
+            }
+            if i >= n { break }
+            line_start = i + 1u64
+        }
+        i = i + 1u64
+        continue()
+    }
+    hosts
+}
+
+pub fn scan_host(host: str, roots: tls.TrustStore, timeout_sec: u64) -> HostReport needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, http.Client } {
+    let t0 = std.sys.Clock.now()
+    let tls_info = inspect_tls(host, roots, timeout_sec)
+    let http_info = audit_http(host)
+    let elapsed_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+    evaluate_posture(host.clone(), tls_info, http_info, elapsed_ms)
+}
+
+pub fn scan_hosts(hosts: Vec<str>, roots: tls.TrustStore, cfg: ScanConfig) -> Vec<HostReport> needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, http.Client } {
+    let batch_size = if cfg.concurrency == 0u64 { 1u64 } else { cfg.concurrency }
+    let timeout = if cfg.timeout_sec == 0u64 { 8u64 } else { cfg.timeout_sec }
+    let all: Vec<HostReport> = []
+    let idx = 0u64
+    let n = hosts.len()
+    loop () {
+        if idx >= n { break }
+        let batch: Vec<str> = []
+        let end = idx + batch_size
+        if end > n { end = n }
+        for j in idx..end {
+            batch.push(hosts[j].clone())
+        }
+        let rows = std.tasks.par_map(batch, { h => scan_host(h, roots, timeout) })
+        for r in rows {
+            all.push(r)
+        }
+        idx = end
+        continue()
+    }
+    all
+}

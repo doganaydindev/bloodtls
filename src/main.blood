@@ -1,0 +1,116 @@
+namespace bloodtls
+
+fn parse_u64_positive(s: str) -> Option<u64> {
+    let b = s.as_bytes()
+    if b.len() == 0 { return .None }
+    let acc = 0u64
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch < 48u8 || ch > 57u8 { return .None }
+        acc = acc * 10u64 + ((ch - 48u8) as u64)
+    }
+    if acc == 0u64 { .None } else { .Some(acc) }
+}
+
+fn usage_text() -> str {
+    "bloodtls 0.1.0 — Fast parallel TLS & HTTP security posture scanner (Blood 0.0.26)\n\n" +
+    "USAGE:\n" +
+    "  bloodtls [OPTIONS] <host...>\n" +
+    "  bloodtls -f hosts.txt [OPTIONS]\n\n" +
+    "OPTIONS:\n" +
+    "  -f, --file <PATH>        Read target hosts from file (one per line, # comments ok)\n" +
+    "  -c, --concurrency <N>    Max parallel host scans (default: 8)\n" +
+    "  -t, --timeout <SEC>      Per-host TLS connect/handshake timeout in seconds (default: 8)\n" +
+    "  --format <FMT>           Output format: table | json | sarif (default: table)\n" +
+    "  --json                   Shorthand for --format json\n" +
+    "  --sarif                  Shorthand for --format sarif\n" +
+    "  --no-color               Disable ANSI colors in table output\n" +
+    "  -V, --version            Print version\n" +
+    "  -h, --help               Print this help\n\n" +
+    "EXAMPLES:\n" +
+    "  bloodtls example.com github.com cloudflare.com\n" +
+    "  bloodtls -f hosts.txt -c 16 -t 5 --format sarif > bloodtls.sarif\n"
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.ClientFetch(http.ClientFetchConfig {}), http.DnsLookup } {
+        let args = std.os.args()
+        let hosts: Vec<str> = []
+        let file_path = ""
+        let format = "table"
+        let color = true
+        let concurrency = 8u64
+        let timeout_sec = 8u64
+
+        let i = 0u64
+        loop () {
+            if i >= args.len() { break }
+            let a = args[i]
+            if a == "-h" || a == "--help" {
+                std.sys.Stdio.write_out(usage_text())?
+                return
+            } else if a == "-V" || a == "--version" {
+                std.sys.Stdio.write_out("bloodtls 0.1.0 (blood 0.0.26)\n")?
+                return
+            } else if a == "--no-color" {
+                color = false
+            } else if a == "--json" {
+                format = "json"
+            } else if a == "--sarif" {
+                format = "sarif"
+            } else if (a == "-f" || a == "--file") && i + 1u64 < args.len() {
+                i = i + 1u64
+                file_path = args[i].clone()
+            } else if (a == "-c" || a == "--concurrency") && i + 1u64 < args.len() {
+                i = i + 1u64
+                if parse_u64_positive(args[i]) is .Some(v) { concurrency = v }
+            } else if (a == "-t" || a == "--timeout") && i + 1u64 < args.len() {
+                i = i + 1u64
+                if parse_u64_positive(args[i]) is .Some(v) { timeout_sec = v }
+            } else if a == "--format" && i + 1u64 < args.len() {
+                i = i + 1u64
+                format = args[i].clone()
+            } else {
+                if normalize_host(a) is .Some(h) {
+                    hosts.push(h)
+                }
+            }
+            i = i + 1u64
+            continue()
+        }
+
+        if file_path.len() > 0 {
+            let content = try { std.sys.Fs.read_text(file_path)? } catch { e => {
+                std.sys.Stdio.write_err("bloodtls: cannot read ${file_path}: ${e}\n")?
+                return
+            } }
+            for h in parse_hosts_text(content) {
+                hosts.push(h)
+            }
+        }
+
+        if hosts.len() == 0 {
+            std.sys.Stdio.write_out(usage_text())?
+            return
+        }
+
+        let roots = try { tls.TrustStore.system()? } catch { _ => {
+            std.sys.Stdio.write_err("bloodtls: cannot load system TLS trust roots\n")?
+            return
+        } }
+
+        let cfg = ScanConfig { timeout_sec: timeout_sec, concurrency: concurrency }
+        let t0 = std.sys.Clock.now()
+        let reports = scan_hosts(hosts, roots, cfg)
+        let total_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+
+        let rendered = if format == "json" {
+            render_json(reports, total_ms)
+        } else if format == "sarif" {
+            render_sarif(reports)
+        } else {
+            render_table(reports, total_ms, color)
+        }
+        std.sys.Stdio.write_out(rendered)?
+    }
+}

@@ -1,0 +1,218 @@
+namespace bloodtls
+
+@derive(Clone)
+pub struct Tls12Hello {
+    pub version_major: u8
+    pub version_minor: u8
+    pub version_label: str
+    pub cipher_id: u16
+    pub cipher_name: str
+}
+
+pub fn cipher_suite_name(id: u16) -> str {
+    match id {
+        0xC02Bu16 => "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+        0xC02Fu16 => "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+        0xC02Cu16 => "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        0xC030u16 => "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+        0xCCA8u16 => "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+        0xCCA9u16 => "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+        0x009Cu16 => "TLS_RSA_WITH_AES_128_GCM_SHA256",
+        0x009Du16 => "TLS_RSA_WITH_AES_256_GCM_SHA384",
+        0xC013u16 => "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+        0xC014u16 => "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+        0x002Fu16 => "TLS_RSA_WITH_AES_128_CBC_SHA",
+        0x0035u16 => "TLS_RSA_WITH_AES_256_CBC_SHA",
+        _ => "0x${id}",
+    }
+}
+
+pub fn tls_version_label(major: u8, minor: u8) -> str {
+    if major == 3u8 && minor == 3u8 { "TLS 1.2" }
+    else if major == 3u8 && minor == 2u8 { "TLS 1.1" }
+    else if major == 3u8 && minor == 1u8 { "TLS 1.0" }
+    else if major == 3u8 && minor == 0u8 { "SSL 3.0" }
+    else { "TLS ${major}.${minor}" }
+}
+
+fn push_u16_be(mut out: std.bytes.Bytes, v: u16) {
+    out.push(((v >> 8u16) & 0xFFu16) as u8)
+    out.push((v & 0xFFu16) as u8)
+}
+
+fn push_u24_be(mut out: std.bytes.Bytes, v: u64) {
+    out.push(((v >> 16u64) & 0xFFu64) as u8)
+    out.push(((v >> 8u64) & 0xFFu64) as u8)
+    out.push((v & 0xFFu64) as u8)
+}
+
+/// Builds a minimal RFC 5246 TLS 1.2 ClientHello with SNI and modern ECDHE cipher suites.
+pub fn build_tls12_client_hello(host: str, random32: [u8; 32]) -> std.bytes.Bytes {
+    let host_bytes = host.as_bytes()
+    let host_len = host_bytes.len()
+
+    let exts = std.bytes.Bytes.new()
+    if host_len > 0 && host_len <= 253 {
+        push_u16_be(mut exts, 0x0000u16)
+        push_u16_be(mut exts, (host_len + 5u64) as u16)
+        push_u16_be(mut exts, (host_len + 3u64) as u16)
+        exts.push(0x00u8)
+        push_u16_be(mut exts, host_len as u16)
+        for i in 0..host_len {
+            exts.push(host_bytes[i])
+        }
+    }
+    push_u16_be(mut exts, 0x000Au16)
+    push_u16_be(mut exts, 8u16)
+    push_u16_be(mut exts, 6u16)
+    push_u16_be(mut exts, 0x001Du16)
+    push_u16_be(mut exts, 0x0017u16)
+    push_u16_be(mut exts, 0x0018u16)
+
+    push_u16_be(mut exts, 0x000Bu16)
+    push_u16_be(mut exts, 2u16)
+    exts.push(1u8)
+    exts.push(0u8)
+
+    push_u16_be(mut exts, 0x000Du16)
+    push_u16_be(mut exts, 14u16)
+    push_u16_be(mut exts, 12u16)
+    push_u16_be(mut exts, 0x0403u16)
+    push_u16_be(mut exts, 0x0804u16)
+    push_u16_be(mut exts, 0x0401u16)
+    push_u16_be(mut exts, 0x0503u16)
+    push_u16_be(mut exts, 0x0805u16)
+    push_u16_be(mut exts, 0x0501u16)
+
+    let body = std.bytes.Bytes.new()
+    body.push(0x03u8)
+    body.push(0x03u8)
+    for i in 0..32u64 {
+        body.push(random32[i])
+    }
+    body.push(0x00u8)
+    push_u16_be(mut body, 16u16)
+    push_u16_be(mut body, 0xC02Bu16)
+    push_u16_be(mut body, 0xC02Fu16)
+    push_u16_be(mut body, 0xC02Cu16)
+    push_u16_be(mut body, 0xC030u16)
+    push_u16_be(mut body, 0xCCA8u16)
+    push_u16_be(mut body, 0xCCA9u16)
+    push_u16_be(mut body, 0x009Cu16)
+    push_u16_be(mut body, 0x009Du16)
+    body.push(0x01u8)
+    body.push(0x00u8)
+    push_u16_be(mut body, exts.len() as u16)
+    let ext_view = exts.view_of()
+    for i in 0..ext_view.len() {
+        body.push(ext_view[i])
+    }
+
+    let out = std.bytes.Bytes.new()
+    let hs_len = body.len()
+    let rec_len = hs_len + 4u64
+    out.push(0x16u8)
+    out.push(0x03u8)
+    out.push(0x01u8)
+    push_u16_be(mut out, rec_len as u16)
+    out.push(0x01u8)
+    push_u24_be(mut out, hs_len)
+    let body_view = body.view_of()
+    for i in 0..body_view.len() {
+        out.push(body_view[i])
+    }
+    out
+}
+
+/// Parses a raw TLS record response to a TLS 1.2 ClientHello.
+pub fn parse_tls12_server_hello(buf: [u8]) -> Result<Tls12Hello, str> {
+    if buf.len() < 7 {
+        return .Err("truncated TLS response")
+    }
+    let content_type = buf[0]
+    if content_type == 0x15u8 {
+        let level = buf[5]
+        let desc = buf[6]
+        return .Err("TLS alert (level=${level}, code=${desc})")
+    }
+    if content_type != 0x16u8 {
+        return .Err("unexpected TLS record type ${content_type}")
+    }
+    if buf.len() < 47 {
+        return .Err("truncated ServerHello")
+    }
+    let hs_type = buf[5]
+    if hs_type != 0x02u8 {
+        return .Err("expected ServerHello (2), got handshake type ${hs_type}")
+    }
+    let major = buf[9]
+    let minor = buf[10]
+    let sid_len = buf[43] as u64
+    let cipher_off = 44u64 + sid_len
+    if cipher_off + 2u64 > buf.len() {
+        return .Err("ServerHello session_id out of bounds")
+    }
+    let hi = buf[cipher_off] as u16
+    let lo = buf[cipher_off + 1u64] as u16
+    let cipher_id = (hi << 8u16) | lo
+    .Ok(Tls12Hello {
+        version_major: major,
+        version_minor: minor,
+        version_label: tls_version_label(major, minor),
+        cipher_id: cipher_id,
+        cipher_name: cipher_suite_name(cipher_id),
+    })
+}
+
+pub fn probe_tls12(host: str, ip: std.sys.Ipv4Addr, timeout_sec: u64, seed: [u8; 32]) -> Result<Tls12Hello, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let fd = try {
+        std.sys.Net.connect(
+            std.sys.SocketAddr.v4(ip, 443u16),
+            .Some(std.os.Timespec { sec: timeout_sec as i64, nsec: 0 }),
+        )?
+    } catch { e => return .Err("connect: ${e.kind}") }
+
+    let hello = build_tls12_client_hello(host, seed)
+    let send_res: Result<(), str> = try {
+        let _ = std.sys.Net.send(fd, hello.view_of())?
+        .Ok(())
+    } catch { e => .Err("send: ${e.kind}") }
+    if send_res is .Err(msg) {
+        std.sys.Net.close_quiet(move fd)
+        return .Err(msg)
+    }
+
+    let poll = try { std.sys.Poll.open()? } catch { e => { std.sys.Net.close_quiet(move fd); return .Err("poll: ${e}") } }
+    let reg: Result<(), str> = try {
+        std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        .Ok(())
+    } catch { e => .Err("poll: ${e}") }
+    if reg is .Err(msg) {
+        std.sys.Poll.close(mut poll) ?? ()
+        std.sys.Net.close_quiet(move fd)
+        return .Err(msg)
+    }
+
+    let events: Vec<std.sys.PollEvent> = []
+    let rx = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + timeout_sec * 1_000_000_000u64
+    let outcome: Result<Tls12Hello, str> = loop () {
+        let now = std.sys.Clock.now()
+        if now >= deadline { break .Err("timeout waiting for ServerHello") }
+        let n = try { std.sys.Poll.wait(mut poll, mut events, .Some(deadline - now))? } catch { e => break .Err("poll: ${e}") }
+        if n == 0 { break .Err("timeout waiting for ServerHello") }
+        let got = try { std.sys.Net.recv_upto(fd, mut rx, 4096u64)? } catch { e => break .Err("recv: ${e.kind}") }
+        if got == 0 { break .Err("connection closed before ServerHello") }
+        if rx.len() >= 7 {
+            let v = rx.view_of()
+            if v[0] == 0x15u8 || rx.len() >= 50 {
+                break parse_tls12_server_hello(v)
+            }
+        }
+        continue()
+    }
+
+    std.sys.Poll.close(mut poll) ?? ()
+    std.sys.Net.close_quiet(move fd)
+    outcome
+}

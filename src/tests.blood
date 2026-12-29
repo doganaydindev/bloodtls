@@ -1,0 +1,128 @@
+namespace bloodtls
+
+test "normalize_host strips scheme, path, port, case, whitespace" {
+    assert normalize_host("  HTTPS://GitHub.COM/anomalyco/blood  ") == .Some("github.com")
+    assert normalize_host("http://example.com:443/test?x=1") == .Some("example.com")
+    assert normalize_host("cloudflare.com") == .Some("cloudflare.com")
+    assert normalize_host("# comment line") == .None
+    assert normalize_host("   ") == .None
+    assert normalize_host("bad host with space") == .None
+}
+
+test "parse_hosts_text deduplicates and skips comments" {
+    let txt = "# targets\nexample.com\nhttps://github.com/foo\nexample.com\n\n  cloudflare.com  \n"
+    let hs = parse_hosts_text(txt)
+    assert hs.len() == 3u64
+    assert hs[0] == "example.com"
+    assert hs[1] == "github.com"
+    assert hs[2] == "cloudflare.com"
+}
+
+test "parse_hsts_max_age extracts seconds case-insensitively" {
+    assert parse_hsts_max_age("max-age=31536000; includeSubDomains; preload") == 31536000
+    assert parse_hsts_max_age("includeSubDomains; MAX-AGE=600") == 600
+    assert parse_hsts_max_age("preload") == -1
+}
+
+test "tls12 ClientHello structure and ServerHello parser" {
+    let rand: [u8; 32] = [7u8; 32]
+    let pkt = build_tls12_client_hello("expired.badssl.com", rand)
+    let v = pkt.view_of()
+    assert v.len() > 60u64
+    assert v[0] == 0x16u8
+    assert v[5] == 0x01u8
+    assert v[9] == 0x03u8 && v[10] == 0x03u8
+
+    let sh = std.bytes.Bytes.new()
+    sh.push(0x16u8); sh.push(0x03u8); sh.push(0x03u8); sh.push(0x00u8); sh.push(0x2Au8)
+    sh.push(0x02u8); sh.push(0x00u8); sh.push(0x00u8); sh.push(0x26u8)
+    sh.push(0x03u8); sh.push(0x03u8)
+    for _ in 0..32u64 { sh.push(0xAAu8) }
+    sh.push(0x00u8)
+    sh.push(0xC0u8); sh.push(0x2Fu8)
+    sh.push(0x00u8)
+    let parsed = parse_tls12_server_hello(sh.view_of())
+    assert parsed is .Ok(_)
+    if parsed is .Ok(h) {
+        assert h.version_label == "TLS 1.2"
+        assert h.cipher_id == 0xC02Fu16
+        assert h.cipher_name == "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+    }
+
+    let alert = std.bytes.Bytes.new()
+    alert.push(0x15u8); alert.push(0x03u8); alert.push(0x03u8); alert.push(0x00u8); alert.push(0x02u8)
+    alert.push(0x02u8); alert.push(0x28u8)
+    assert parse_tls12_server_hello(alert.view_of()) is .Err(_)
+}
+
+test "grading property: score monotonic and bounded 0..100" {
+    let base_tls = TlsInfo {
+        version: TlsVersion.Tls13,
+        version_label: "TLS 1.3",
+        suite: "TLS_AES_256_GCM_SHA384",
+        group: "X25519",
+        alpn: "h2",
+        chain_len: 3u8,
+        cert_days_left: 90,
+        has_cert_expiry: true,
+        error: "",
+    }
+    let clean_http = HttpInfo {
+        ok: true,
+        status: 200u16,
+        latency_ms: 42.0,
+        server: "-",
+        hsts_max_age: 31536000,
+        present_headers: ["HSTS", "CSP", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy"],
+        missing: [],
+        error: "",
+    }
+    let perfect = evaluate_posture("good.example", base_tls.clone(), clean_http.clone(), 50.0)
+    assert perfect.score == 100
+    assert perfect.grade == "A+"
+
+    let expired_tls = TlsInfo { cert_days_left: -1, ..base_tls.clone() }
+    let exp_rep = evaluate_posture("expired.example", expired_tls, clean_http.clone(), 50.0)
+    assert exp_rep.grade == "F"
+
+    let tls12 = TlsInfo { version: TlsVersion.Tls12Only, version_label: "TLS 1.2 only", has_cert_expiry: false, ..base_tls.clone() }
+    let rep12 = evaluate_posture("legacy.example", tls12, clean_http.clone(), 50.0)
+    assert rep12.score == 80
+    assert rep12.grade == "B"
+
+    for s in 0..101i64 {
+        let g = score_to_grade(s, false)
+        assert g == "A+" || g == "A" || g == "B" || g == "C" || g == "D" || g == "F"
+        assert score_to_grade(s, true) == "F"
+    }
+}
+
+test "json_escape and SARIF 2.1.0 output structure" {
+    assert json_escape("a\"b\\c\nd") == "a\\\"b\\\\c\\nd"
+    let t = TlsInfo {
+        version: TlsVersion.Tls12Only,
+        version_label: "TLS 1.2 only",
+        suite: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+        group: "-",
+        alpn: "-",
+        chain_len: 0u8,
+        cert_days_left: 0,
+        has_cert_expiry: false,
+        error: "TLS 1.3 not supported",
+    }
+    let h = HttpInfo {
+        ok: true,
+        status: 200u16,
+        latency_ms: 12.0,
+        server: "nginx",
+        hsts_max_age: -1,
+        present_headers: [],
+        missing: [security_header_rules()[0].clone()],
+        error: "",
+    }
+    let rep = evaluate_posture("test.example", t, h, 20.0)
+    let j = render_json([rep.clone()], 20.0)
+    assert j.as_bytes().len() > 100u64
+    let sarif = render_sarif([rep])
+    assert sarif.as_bytes().len() > 200u64
+}

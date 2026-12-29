@@ -1,0 +1,5 @@
+/bloodtls
+/bloodtls-gui
+/gui/bloodtls-gui
+*.o
+*.tmp

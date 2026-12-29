@@ -1,0 +1,69 @@
+namespace bloodtls
+
+@derive(Copy, Eq, Show)
+pub enum TlsVersion {
+    Tls13
+    Tls12Only
+    LegacyTls
+    Failed
+}
+
+@derive(Clone)
+pub struct TlsInfo {
+    pub version: TlsVersion
+    pub version_label: str
+    pub suite: str
+    pub group: str
+    pub alpn: str
+    pub chain_len: u8
+    pub cert_days_left: i64
+    pub has_cert_expiry: bool
+    pub error: str
+}
+
+@derive(Clone)
+pub struct HeaderIssue {
+    pub header: str
+    pub label: str
+    pub rule_id: str
+    pub severity: str
+    pub penalty: i64
+    pub tip: str
+}
+
+@derive(Clone)
+pub struct HttpInfo {
+    pub ok: bool
+    pub status: u16
+    pub latency_ms: f64
+    pub server: str
+    pub hsts_max_age: i64
+    pub present_headers: Vec<str>
+    pub missing: Vec<HeaderIssue>
+    pub error: str
+}
+
+@derive(Clone)
+pub struct Finding {
+    pub rule_id: str
+    pub severity: str
+    pub message: str
+    pub tip: str
+}
+
+@derive(Clone)
+pub struct HostReport {
+    pub host: str
+    pub grade: str
+    pub score: i64
+    pub tls: TlsInfo
+    pub http: HttpInfo
+    pub findings: Vec<Finding>
+    pub elapsed_ms: f64
+}
+
+@derive(Copy)
+pub struct ScanConfig {
+    pub timeout_sec: u64 = 8u64
+    pub concurrency: u64 = 8u64
+}
