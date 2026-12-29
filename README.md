@@ -8,7 +8,16 @@ Fast parallel **TLS & HTTP security posture scanner** with a **native desktop UI
 - **TLS 1.3 + honest TLS 1.2 fallback**: raw RFC 5246 `ClientHello` probe & `ServerHello` parser for legacy servers
 - **Actionable grading & CI output**: documented **A+ through F** posture score, remediation tips, **table** (with `--timings`), **JSON**, and **SARIF 2.1.0** (GitHub Code Scanning ready)
 
+![bloodtls launch demo](docs/bloodtls-demo.gif)
+
+> **[Watch the full 1080p launch video with audio (MP4)](docs/bloodtls-demo.mp4)** · [Audio/Video Credits](docs/VIDEO_CREDITS.md)
+
+<details>
+<summary>Desktop UI Screenshot (native <code>pkg/ui</code> + <code>wgpu-native</code>)</summary>
+
 ![bloodtls Desktop UI](docs/ui-final.png)
+
+</details>
 
 ---
 

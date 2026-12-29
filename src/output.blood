@@ -144,7 +144,7 @@ pub fn render_json(reports: Vec<HostReport>, total_ms: f64) -> str {
 
 pub fn render_sarif(reports: Vec<HostReport>) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("{\n  \"$$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n  \"version\": \"2.1.0\",\n  \"runs\": [\n    {\n      \"tool\": {\n        \"driver\": {\n          \"name\": \"bloodtls\",\n          \"version\": \"0.1.0\",\n          \"informationUri\": \"https://github.com/doganaydin/bloodtls\",\n          \"rules\": [\n")
+    out.push_str("{\n  \"$$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n  \"version\": \"2.1.0\",\n  \"runs\": [\n    {\n      \"tool\": {\n        \"driver\": {\n          \"name\": \"bloodtls\",\n          \"version\": \"0.1.0\",\n          \"informationUri\": \"https://github.com/doganaydindev/bloodtls\",\n          \"rules\": [\n")
     out.push_str("            {\"id\": \"BTLS001\", \"shortDescription\": {\"text\": \"TLS 1.3 not supported or legacy TLS protocol\"}},\n")
     out.push_str("            {\"id\": \"BTLS002\", \"shortDescription\": {\"text\": \"TLS handshake failed\"}},\n")
     out.push_str("            {\"id\": \"BTLS003\", \"shortDescription\": {\"text\": \"TLS leaf certificate expired\"}},\n")
